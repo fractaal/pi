@@ -11,7 +11,7 @@ import {
 import type { JsonValue } from "@p2/app/v1";
 import { Artifacts } from "../../plugins/artifacts/contract.ts";
 import artifactsTui from "../../plugins/artifacts/tui.ts";
-import { CHAT_PARTICIPANT, Chat, type ModelMeta } from "../../plugins/chat/contract.ts";
+import { Chat, type ModelMeta } from "../../plugins/chat/contract.ts";
 import chatTui from "../../plugins/chat/tui.ts";
 import { ChatMode } from "../../plugins/chat-mode/contract.ts";
 import chatModeTui from "../../plugins/chat-mode/tui.ts";
@@ -22,13 +22,13 @@ import { Envs } from "../../plugins/envs/contract.ts";
 import envsTui from "../../plugins/envs/tui.ts";
 import { LogNotices, Logs } from "../../plugins/logs/contract.ts";
 import logsTui from "../../plugins/logs/tui.ts";
-import { PORTS_OWNER, Ports } from "../../plugins/ports/contract.ts";
+import { Ports } from "../../plugins/ports/contract.ts";
 import portsTui from "../../plugins/ports/tui.ts";
 import { SentFiles } from "../../plugins/send-file/contract.ts";
 import sendFileTui from "../../plugins/send-file/tui.ts";
 import { type Session, Sessions } from "../../plugins/sessions/contract.ts";
 import sessionsTui from "../../plugins/sessions/tui.ts";
-import { GuestPresence, Sharing } from "../../plugins/sharing/contract.ts";
+import { GuestPresence, ShareInvite, type ShareMode, Sharing } from "../../plugins/sharing/contract.ts";
 import sharingTui from "../../plugins/sharing/tui.ts";
 import { SessionMetrics, SessionStatus, WorkerControl } from "../../plugins/status/contract.ts";
 import statusTui from "../../plugins/status/tui.ts";
@@ -100,7 +100,7 @@ function fixture(
 			(_input, _principal, self) => ({
 				sessions: self.state([SESSION]),
 			}),
-			["sessions"],
+			["guest"],
 		],
 		[
 			Subagents,
@@ -109,7 +109,7 @@ function fixture(
 					s: options.children ?? [],
 				}),
 			}),
-			["children"],
+			["viewer"],
 		],
 		[
 			SessionMetrics,
@@ -153,7 +153,7 @@ function fixture(
 					dequeueOwn: () => ({ restored: [], skipped: 0 }),
 				};
 			},
-			() => (options.viewer ? [] : CHAT_PARTICIPANT),
+			() => (options.viewer ? [] : ["participant"]),
 		],
 		[
 			Drafts,
@@ -191,7 +191,7 @@ function fixture(
 					},
 				};
 			},
-			["set", "rename"],
+			["owner"],
 		],
 	];
 	return {
@@ -410,7 +410,7 @@ function ownerStubs(calls: Calls) {
 					s: { running: false, error: "worker exited with code 1", tasks: 0, busy: [] },
 				}),
 			}),
-			["statuses"],
+			["viewer"],
 		],
 		[
 			WorkerControl,
@@ -492,9 +492,27 @@ function ownerStubs(calls: Calls) {
 					record("setPublic", args);
 				},
 			}),
-			PORTS_OWNER,
+			["owner"],
 		],
 		[GuestPresence, () => ({})],
+		[
+			ShareInvite,
+			(input, _principal, self) => {
+				const sharing = self.get(Sharing, input);
+				return {
+					invites: self.state(false),
+					invite: async ({ mode, remoteConfirmed }: { mode: ShareMode; remoteConfirmed?: boolean }, ctx: Ctx) => {
+						let link = sharing.links.value.find((link) => link.mode === mode);
+						if (!link) {
+							await sharing.link({ mode, ...(remoteConfirmed ? { remoteConfirmed } : {}) }, ctx);
+							link = sharing.links.value.find((link) => link.mode === mode);
+						}
+						assert.ok(link);
+						return { url: link.url, expiresAt: null };
+					},
+				};
+			},
+		],
 		[
 			Sharing,
 			(_input, _principal, self) => {
@@ -1023,7 +1041,7 @@ function artifactStubs(
 					},
 				};
 			},
-			["artifacts"],
+			["viewer"],
 		],
 	];
 }
