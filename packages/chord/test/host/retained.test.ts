@@ -12,6 +12,7 @@ import {
 	type Contract,
 	grantable,
 	int,
+	listOf,
 	local,
 	method,
 	obj,
@@ -37,6 +38,7 @@ import {
 	expectCollected,
 	flagLabel,
 	flushed,
+	following,
 	instancesOf,
 	memoryStore,
 	rejection,
@@ -161,7 +163,7 @@ const Board = remote("ret.board", {
 	version: 1,
 	params: { view: str(), group: str() },
 	hostAddress: () => Server(),
-	state: { list: obj({ rows: arr(Item), moreAfter: bool() }) },
+	state: { list: listOf(Item) },
 	methods: { more: method() },
 });
 
@@ -410,11 +412,15 @@ async function round(k: number, hosts: Hosts, held?: () => Promise<void>): Promi
 	for (const n of combinations) combined.push(await client.get(Combined, { id: `${k}-${n}` }, context));
 	const group = `g${k}`;
 	const feed = await client.get(Feed, { group }, context);
-	const board = await client.get(Board, { view: `v${k}`, group }, context);
 
-	// Rows inserted while the live query, the count and the list are open; the list paged once.
+	// Rows inserted while the live query and the count are open; the list opened on them (a first page) and paged
+	// once (a list opened on no rows shows every row that arrives: decision "A list is its query's rows through one
+	// end").
 	await rows.write({ group, from: k * 1_000, count: ROWS }, context);
-	await settles(() => feed.total.value === ROWS && board.list.value.rows.length === 5);
+	await settles(() => feed.total.value === ROWS);
+	// Followed over the link (ERNDL-1242: a `listOf` member runs while something follows it).
+	const board = await following(await client.get(Board, { view: `v${k}`, group }, context), "list");
+	await settles(() => board.list.value.rows.length === 5);
 	await board.more(context);
 	await settles(() => board.list.value.rows.length === 10 && feed.rows.value.rows.length === 10);
 

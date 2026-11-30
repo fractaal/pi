@@ -3,9 +3,10 @@
 // equal value, a loading source, another value, a denial, a failed source) with calls running; what a denial removes
 // and what stays with application code; dependents of a denied object; presence, linger, `parked_long` and
 // `ref.retry()`; declaration errors and the refusal of jobs; over a link (`failed { denied }`, replicas dropped, a
-// joining reference, revocation); and reloads: of an admission's source (equal, changed, denied, parked, removed, a
-// contract bumped with and without `accepts`), of the admitted type itself (rehearsal by fingerprint, an unrehearsed
-// factory's error at its activation, a decision change while its old attempt drains or its successor opens a native).
+// joining reference, revocation, what a regrant releases); and reloads: of an admission's source (equal, changed,
+// denied, parked, removed, a contract bumped with and without `accepts`), of the admitted type itself (rehearsal by
+// fingerprint, an unrehearsed factory's error at its activation, a decision change while its old attempt drains or its
+// successor opens a native).
 
 import { performance } from "node:perf_hooks";
 import { InMemoryTelemetryContext, NOOP_TELEMETRY_CONTEXT, NOOP_TELEMETRY_METRICS } from "@earendil-works/pi-telemetry";
@@ -18,6 +19,7 @@ import {
 	withTelemetry,
 } from "../../src/context/index.ts";
 import {
+	bool,
 	evolve,
 	grantable,
 	int,
@@ -29,11 +31,13 @@ import {
 	queries,
 	remote,
 	str,
+	whileFollowed,
 } from "../../src/contracts/index.ts";
 import { currentVersion } from "../../src/contracts/internal.ts";
 import { broken, ChordError, type MessageData } from "../../src/data/index.ts";
 import { defineState } from "../../src/documents/index.ts";
 import { type Allowed, Decision } from "../../src/host/admission.ts";
+import { Attempt } from "../../src/host/attempt.ts";
 import { ChordHost } from "../../src/host/host.ts";
 import {
 	type Admit,
@@ -52,6 +56,7 @@ import { memoryLinkPair } from "../../src/link/index.ts";
 import { constant } from "../../src/state/index.ts";
 import { Source } from "../../src/state/internal.ts";
 import { query } from "../../src/store/index.ts";
+import { Read } from "../../src/store/read.ts";
 import { defineTable } from "../../src/store/table.ts";
 import {
 	changesOf,
@@ -71,12 +76,16 @@ import {
 	type TestPrincipal,
 	valuesOf,
 } from "../support.ts";
+import { Store as FollowedStore, followedWorld, serveFollowed, upstreamFailure } from "./fixtures/followed.ts";
 
 /** Every decision declared while this file runs, weakly. */
 const decisions = instancesOf(Decision, "declare");
 
 /** Every object that started an attempt while this file runs, weakly (`failLive`). */
 const objects = instancesOf(ChordObject, "attempt");
+
+/** Every attempt that activated while this file runs, weakly. */
+const attempts = instancesOf(Attempt, "activate");
 
 /** The label of every object whose first (or retried) attempt started while this file runs: one per new object. */
 const started: string[] = [];
@@ -1748,6 +1757,50 @@ describe("over a link", () => {
 		await client.close(context);
 		await server.close(context);
 	});
+
+	// ERNDL-1289: a guard on the regrant path (another allowed value seals the attempt and admits afresh): what each
+	// sealed attempt had goes once its successor's admission bound, so re-admissions never accumulate.
+	it("a regrant releases the sealed attempt, its decision and its admission's reference: 20 keep one of each", async () => {
+		const { server, client, set } = await overLink();
+		const admitted: WeakRef<object>[] = [];
+		const get = Decision.prototype.get;
+		Decision.prototype.get = function (this: Decision, ...args: Parameters<typeof get>) {
+			const reference = get.apply(this, args);
+			admitted.push(new WeakRef(reference));
+			return reference;
+		} as typeof get;
+		try {
+			await set("read");
+			const first = { attempts: attempts.length, decisions: decisions.length };
+			const doc = client.hold(Doc, { id: "a" }, context);
+			await vi.waitFor(() => expect(role(doc)).toBe("reader"));
+			for (let regrant = 1; regrant <= 20; regrant++) {
+				const mode = regrant % 2 === 1 ? "write" : "read";
+				await set(mode);
+				await vi.waitFor(() => expect(role(doc)).toBe(mode === "write" ? "writer" : "reader"));
+			}
+			await delivered();
+			const made = {
+				attempts: attempts.slice(first.attempts),
+				decisions: decisions.slice(first.decisions),
+				references: admitted.splice(0),
+			};
+			expect([made.attempts.length, made.decisions.length, made.references.length]).toEqual([21, 21, 21]);
+			await expectCollected(
+				...made.attempts.slice(0, -1),
+				...made.decisions.slice(0, -1),
+				...made.references.slice(0, -1),
+			);
+			expect([made.attempts, made.decisions, made.references].map((made) => made.at(-1)!.deref())).not.toContain(
+				undefined,
+			);
+			doc.release();
+		} finally {
+			Decision.prototype.get = get;
+		}
+		await client.close(context);
+		await server.close(context);
+	});
 });
 
 describe("a reload of an admission's source (test 20)", () => {
@@ -2400,4 +2453,109 @@ describe("what a decision keeps (hold memory)", () => {
 		await client.close(context);
 		await server.close(context);
 	}, 60_000);
+});
+
+describe("a decision over a followed member (ERNDL-1242)", () => {
+	it("follows what it reads for its life: a policy's whileFollowed member has its value, and the gated object goes live", async () => {
+		const Policy = local("app.policy", { version: 1, params: {}, members: { open: whileFollowed(bool()) } });
+		const Gated = remote("app.gated", {
+			version: 1,
+			params: {},
+			hostAddress: () => Server(),
+			admission: obj({}),
+			state: { n: int() },
+		});
+		const host = createHost({ address: Server(), principal: { kind: "server" }, onError: () => {} });
+		const facet = defineFacet((h) => {
+			h.serve(Policy, () => ({ open: constant(true) }));
+			h.serve(Gated, () => ({ n: constant(1) }), {
+				admit: (_params, _principal, self) =>
+					self.derive([self.get(Policy, {}).open], ([open]) => (open ? allow({}) : deny("closed"))),
+			});
+		});
+		await host.load([{ name: "@test/gated", facet }], context);
+		const gated = host.hold(Gated, {}, context);
+		await delivered();
+		expect(gated.state.value.kind).toBe("live");
+		await host.close(context);
+	});
+
+	it.each([
+		["its first value", undefined],
+		["a first failure, a plain error", "plain"],
+		["a first failure, Chord's not_ready", "not_ready"],
+		["a first failure, Chord's unavailable", "unavailable"],
+	] as const)(
+		"opens its own live query on %s of the followed member of a reference its arguments read, waiting for a failure to heal",
+		async (_case, failure) => {
+			// Astra, review rounds 4 and 5: the admission's reader opened while that member was loading and broke as if its
+			// arguments read a followed source or a native; a first failure of that member broke it by the error's class
+			// instead of waiting for it (a dependency's failure).
+			const Size = local("app.size", { version: 1, params: {}, members: { n: whileFollowed(int()) } });
+			const Gated = remote("app.sized-gate", {
+				version: 1,
+				params: {},
+				hostAddress: () => Server(),
+				admission: obj({}),
+				state: { n: int() },
+			});
+			const world = await followedWorld();
+			const facet = defineFacet<TestPrincipal>((h) => {
+				serveFollowed(h, world.probe);
+				h.serve(Size, (_params, self) => {
+					const count = self.count(self.get(FollowedStore, {}).notes.of, { board: "size" });
+					if (failure === undefined) return { n: count };
+					return {
+						n: self.derive([count], ([n]) => {
+							if (n === 0) throw upstreamFailure(failure);
+							return n;
+						}),
+					};
+				});
+				h.serve(Gated, () => ({ n: constant(1) }), {
+					admit: (_params, _principal, self) => {
+						const args = self.derive([self.get(Size, {}).n], ([n]) => ({ board: `answers${n}` }));
+						const rows = self.liveQuery(self.get(FollowedStore, {}).notes.of, args, { first: 1 });
+						return self.derive([rows], ([result]) => (result.rows.length === 0 ? allow({}) : deny("a row")));
+					},
+				});
+			});
+			expect((await world.server.reload([{ name: "@test/sized", facet }], context)).failed).toEqual([]);
+			const store = await world.server.get(FollowedStore, {}, context);
+			const size = await world.server.get(Size, {}, context);
+			// The size's first count is held in flight once it fetched: the admission waits on it.
+			const entered = Promise.withResolvers<void>();
+			const held = Promise.withResolvers<void>();
+			const fetch = Read.prototype.fetch;
+			Read.prototype.fetch = async function (...args) {
+				const result = await fetch.apply(this, args);
+				entered.resolve();
+				await held.promise;
+				return result;
+			};
+			try {
+				const gated = world.server.hold(Gated, {}, context);
+				await entered.promise;
+				await delivered();
+				// While the member loads, the admission shows loading: no failure.
+				expect(gated.state.value).toEqual({ kind: "loading" });
+				held.resolve();
+				await delivered();
+				if (failure !== undefined) {
+					expect(gated.state.value).toMatchObject({ kind: "failed", cause: { kind: "waiting" } });
+					// The upstream heals: the arguments move, and the admission goes on.
+					await store.add({ board: "size", id: 1, author: "1" }, context);
+					await delivered();
+				}
+				expect(gated.state.value).toEqual({ kind: "live" });
+				expect(gated.n.value).toBe(1);
+				gated.release();
+				size.release();
+			} finally {
+				held.resolve();
+				Read.prototype.fetch = fetch;
+				await world.close();
+			}
+		},
+	);
 });
