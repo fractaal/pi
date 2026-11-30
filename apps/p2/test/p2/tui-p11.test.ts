@@ -28,7 +28,7 @@ import { SentFiles } from "../../plugins/send-file/contract.ts";
 import sendFileTui from "../../plugins/send-file/tui.ts";
 import { type Session, Sessions } from "../../plugins/sessions/contract.ts";
 import sessionsTui from "../../plugins/sessions/tui.ts";
-import { GuestPresence, Sharing } from "../../plugins/sharing/contract.ts";
+import { GuestPresence, ShareInvite, type ShareMode, Sharing } from "../../plugins/sharing/contract.ts";
 import sharingTui from "../../plugins/sharing/tui.ts";
 import { SessionMetrics, SessionStatus, WorkerControl } from "../../plugins/status/contract.ts";
 import statusTui from "../../plugins/status/tui.ts";
@@ -495,6 +495,24 @@ function ownerStubs(calls: Calls) {
 			["owner"],
 		],
 		[GuestPresence, () => ({})],
+		[
+			ShareInvite,
+			(input, _principal, self) => {
+				const sharing = self.get(Sharing, input);
+				return {
+					invites: self.state(false),
+					invite: async ({ mode, remoteConfirmed }: { mode: ShareMode; remoteConfirmed?: boolean }, ctx: Ctx) => {
+						let link = sharing.links.value.find((link) => link.mode === mode);
+						if (!link) {
+							await sharing.link({ mode, ...(remoteConfirmed ? { remoteConfirmed } : {}) }, ctx);
+							link = sharing.links.value.find((link) => link.mode === mode);
+						}
+						assert.ok(link);
+						return { url: link.url, expiresAt: null };
+					},
+				};
+			},
+		],
 		[
 			Sharing,
 			(_input, _principal, self) => {
