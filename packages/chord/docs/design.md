@@ -2966,7 +2966,7 @@ worker (the reload suite), not only by unit tests. "The page" is any client over
 | code that serves an admission source (slice 14) | nothing while the source only reloads (the last decision is kept); a successor that fails or parks, or a contract the readers' version does not fit, seals the objects that read it until it heals | rejected `unavailable` on a seal | unchanged |
 | a contract change not accepted, or a type removed | the reference waits with its last values (`failed { waiting }`) until the page's code updates or the type returns | calls fail at once with the cause (`contract_mismatch`, `unavailable` not served; §7) | unchanged |
 | a web or terminal plugin | the other plugins untouched, scroll kept; the reloaded plugin's components remount; a page fetches the plugin's new stylesheet inactive before the reload (beside its old one, at most 10 s), applies it with the new code and retires the old one a frame after the reload (a plugin whose new script failed keeps its old stylesheet with its old code, the new one never applied); a remounted reference is live at once if it joins an already live eligible remote object (§7), otherwise it sees that object's loading or failure, or makes a fresh hold; limitation: UI an object contributes stays until its successor is live and can show unstyled during that restart | the reloaded plugin's calls as above | component state starts over; `usePageState`/`scope.pageState` survive |
-| base code (the app's client and worker entries, Chord, React) | applied by restarting the server (the kit builds the base bundles and each worker kind's worker base right after the server listens; no reload applies them, and a worker forked meanwhile runs the server's boot code); the page reconnects to a new base and reloads (the terminal restarts its sandbox): the only case losing what is on screen | calls in flight end with the link | page state lost; in-memory server and worker state lost; stores unchanged |
+| base code (the app's client and worker entries, Chord, React) | applied by restarting the server: an apply answers "restart needed" with the changed files (the kit's `applyChanges`, `restartNeeded`) and rebuilds nothing (the kit builds the base bundles and each worker kind's worker base right after the server listens; no reload applies them, and a worker forked meanwhile runs the server's boot code); the page reconnects to a new base and reloads (the terminal restarts its sandbox): the only case losing what is on screen | calls in flight end with the link | page state lost; in-memory server and worker state lost; stores unchanged |
 
 Order: the server, then every running worker by the same rules, then the clients' scripts.
 
@@ -2994,17 +2994,85 @@ Order: the server, then every running worker by the same rules, then the clients
   coding-agent does: `--omit=dev --legacy-peer-deps --ignore-scripts`). esbuild is an optional peer dependency.
 - **The reload loop:** a watcher marks plugins dirty from the files each facet used (a copied contract dirties every
   user; "Builds staying current" below; a plugin whose build fails stays dirty until an apply ships a successful build)
-  and flags changes of base code (the app restarts its hosts): `base` is content-compared (p3 step 0a), true while a
-  file differs from the bytes a running base artifact read (each base bundle hashes what its loader hands esbuild; the
-  server's own code is recorded after the start by bundling its entry, nothing written or run), is gone, or is a source
-  file new in a base directory; compared once when its watch starts and at each event (reads of one path in order, the
-  latest deciding), so a rewrite with the same bytes or a change and its revert leave no mark. One exception, latched: a
-  file of the server's own code whose timestamps show an edit after the process started is recorded as differing
-  whatever its bytes, since Node may have loaded other bytes than the scan read; it marks `base` until the next restart,
-  even when its bytes are restored (the exact rule: `src/node/app/README.md`, "Plugins"). A build is per plugin (a
-  failed one keeps its old code); `rollout` runs the app's steps in order (server, workers, clients; decision "Slice
-  7b's open points" (3)). A reload control (a button, a CLI, an agent tool) is the app's. One base bundle per surface
-  (host packages and the app runtime) is an app's startup optimization, the web's in slice 11.
+  and flags changes of base code (the app restarts its hosts):
+  `base` is content-compared (p3 step 0a), true while a file differs from the bytes a running base artifact read (each
+  base bundle hashes what its loader hands esbuild; the server's own code is recorded after the start by bundling its
+  entry, nothing written or run), is gone, or is a source file new in a base directory (one the start's inventory
+  lacks, whatever a base bundle's record names); compared once when its watch starts and at each event (reads of one
+  path in order, the latest deciding), so a rewrite with the same bytes or a change and its revert leave no mark.
+  **Every save before an apply counts** (D136, D154, D172, D179, D191, D207, D210): events are not relied on alone
+  (one may not be delivered yet when the apply starts, a watch may have failed, an event may be lost), and no timestamp
+  is trusted either. The watcher keeps what each reader read of every file it tracks: each file a build used (each
+  reader's hash: every facet that read it; a reader's hash goes with that reader, a file with its last), the recorded
+  base files (each record's hash), and what it last saw of each directory of its trees: missing, not listed yet (no
+  descriptor to list it), or listed (its identity, inode and birth time, and its entries with their kind, a link entry
+  with its target (`readlink`: a link unlinked and made again elsewhere, which may reuse its inode, is another); a
+  directory is never listed through a link: a link where a tracked directory was is that directory gone); a tree's own
+  directory stays tracked while it is missing, so it is seen coming back. Nothing under `node_modules` or `.git` is
+  tracked, listed or read: a build's files there (a plugin linked into `node_modules`), base paths given there, and
+  those directories in a
+  tree; a dependency changes by an install. A root is installed only when the app marks it (`{ path, installed: true }`:
+  shipped with the app, changed only by an upgrade, which restarts; D26, D210); Chord infers nothing from a path, and
+  every other root is source. Installed is the app's flag; the packaged app (ERNDL-732 Desktop app, installer and code
+  signing) passes it for its shipped root. An installed root's plugins are never tracked, as they are never watched.
+  What discovery reads (`package.json` files, a package's `chord.plugins`, a checkout's folders, a root's links) is not
+  tracked at all (D191, as D172 did for files): every build (an apply's, a reload's) runs discovery again in full over
+  the roots but the installed ones (each listed once, its first complete listing kept) and takes its result: whatever
+  discovery would find, a build finds, for any layout. A plugin that builds otherwise now is built again with its new
+  record: its files moved, or another root wins it with the same files (its import rules and `load`'s requiredness are
+  that root's; what its facets hold for the sweeps follows the root, D207); a directory plugin whose `package.json` has
+  other bytes asks for an install, and one that became a single-file plugin loses its install mark (it has no manifest
+  to install from). Discovery follows the sweep's rules (D207): each of its calls takes a descriptor of the watcher's
+  limiter under the build's context and the component's close (no call starts after the close, and a caller waiting for
+  the discovery stops at once); a call that finds no descriptor is no answer, never a missing entry or an invalid
+  manifest: the root it was listing keeps its last complete listing whole (its path goes into the `compare_failed`
+  report) and the plugin-set mark (`set`) stays until a discovery reads every root (the change it stands for may be in
+  that root), and a discovery of a root with no complete listing yet fails (the next use tries again); a facet file gone
+  since a kept listing fails its build, the plugin keeping its loaded facet. First uses at once share one first
+  discovery. It costs about 2 ms per build for p3's plugin root (19 plugins), 4
+  ms for p2's built-in root (48), 8 ms for a root of 100 plugins (`benchmarks.md`). An apply (`Plugins.apply`) first
+  reads and hashes every tracked file (in 64 KiB steps, so the event loop turns between steps of a large file) and lists
+  every tracked directory, one read per path (about 21 µs per file: an apply over the page's 251 base files and 20
+  plugins about 9 ms, their discovery again included, 3,000 files about 62 ms; a large file about 0.7 ms per MiB, its
+  longest event-loop turn about 0.06 ms; about 100 B kept per tracked file of a build; `benchmarks.md`), and marks what
+  changed as its event would have: a directory's entries that came, went, are another kind (a file now a directory) or
+  another link, a directory gone or replaced, a file whose bytes are not the ones one of its readers got (a same-bytes
+  save rebuilds nothing; a reader still on older bytes is rebuilt whatever another reader read since, also one whose
+  file was saved during its build after the build read it). A base file's read is its comparison, both ways (a revert
+  clears its mark), also for a file a plugin reads; every known base file is compared, an addition too (removed again,
+  it is no longer new). A directory new to the watcher (appeared, replaced, or found in a listing) is listed in the same
+  sweep through the same limiter, recursively, and tracked with that listing, the one that named its files to compare: a
+  file saved there after it is new to the next sweep; one gone before it could be listed (a new one, or a tracked one
+  its own listing finds gone while its parent's names it) is left out of its parent's listing, so one made there later
+  is new (nothing is kept for it; a file or link of that name stays). What a sweep saw becomes what was last seen only
+  after its changes were marked: an aborted or closed sweep marks, tracks and consumes nothing, and a query beside a
+  sweep that has not marked yet sees the change too. Reads go through one limiter per watcher, at most 8 open at once
+  (reads run on libuv's threadpool, 4 threads by default: more in flight adds no throughput while each holds a
+  descriptor; every path is still read, 8 at a time; a read still waiting when the apply's context or the watcher ends
+  is dropped, one admitted after it starts nothing, one under way stops at its next step, a listing starts no step after
+  it; a file's read ends at a read of nothing, or at a short read once the size `fstat` gave is in: a small file in one
+  read, a partial read reads on), each opened without blocking and checked to be a regular file on its descriptor (a
+  pipe put where a file was differs, also one whose read ends at once). A read that finds nothing there or something
+  that cannot be what ran differs; one that finds no descriptor (the process is out of them elsewhere) is no answer: the
+  path keeps its marks, is read again at the next sweep (a new base file too) or event; a directory new to the watcher
+  that could not be listed is tracked unlisted and listed by the next sweep (never taken for an empty one); every such
+  path of a sweep is reported in one report (`PluginsError` `compare_failed`).
+  `changedBase(context)` sweeps the base paths, waits for the comparisons it and the events started (bounded by its
+  context and the close) and names the files: what an app answers as "restart needed" (decision "A base change
+  answers restart needed": no base is rebuilt or restarted live, any base change is applied by a restart); an apply
+  answers them too (`restartNeeded`, after its own sweep); a closed watcher answers what it knew, reading nothing. The
+  close ends a sweep under way, and an apply closed before its rollout runs no step; a build or a discovery ending
+  after the close leaves nothing tracked. A file a base read and a plugin uses marks both (an API re-exporting plugin
+  files). Every comparison reads without blocking: a pipe put where a file was never holds it (it differs). One
+  exception, latched: a file of the server's own code whose timestamps show an edit after the process started is
+  recorded as differing whatever its bytes, since Node may have loaded other bytes than the scan read; it marks `base`
+  until the next restart, even when its bytes are restored (the exact rule: `src/node/app/README.md`, "Plugins"). That
+  rule alone trusts the file system's timestamps: an edit in that window whose timestamps do not show it (a coarse or
+  skewed clock) goes unseen there. A root the app marks installed (D210) and a plugin it links are discovered once and
+  built, never watched. A build is per plugin (a failed one keeps its old code); `rollout` runs the
+  app's steps in order (server, workers, clients; decision "Slice 7b's open points" (3)). A reload control (a button, a
+  CLI, an agent tool) is the app's. One base bundle per surface (host packages and the app runtime) is an app's startup
+  optimization, the web's in slice 11.
 - Project plugins, trust, snapshots, scopes and npm/git package installs: `apps/p2/docs/plugin-loading.md` (still the
   reference for those; not in 7c).
 
@@ -3414,9 +3482,11 @@ draining old holder without polling).
   that wants them mapped passes the flag in `execArgv`, at that cost. `execArgv` and `env` apply to every fork as before (modules an `--import` names load from disk at each fork).
   The files live in one private temporary directory (0700, written again into a new one when a cleaner removed one of
   them), removed at `close`. The worker's side alone is `@earendil-works/chord/workers/child` (`workerMain`,
-  `processLock`, and the crossing of errors and reports over the control channel, `crossed`, `uncrossed`,
-  `crossedReport`, `uncrossedReport`, which an app's own runner uses to cross them as the component does): a worker
-  entry importing it loads no esbuild. Plugins are unaffected: workers evaluate the server's
+  `processLock`, and what an app's own runner uses to work as the component does: the crossing of errors and reports
+  over the control channel, `crossed`, `uncrossed`, `crossedReport`, `uncrossedReport`, and the rollout's comparison
+  of what a worker runs with a set, `startSetOf`, `sameStart` (a starting worker by its start set, D144) and `runsAll`
+  (a ready one by what it says); such a runner's process link is the root's `TellingLink`, which tells who closed it,
+  ERNDL-1309): a worker entry importing it loads no esbuild. Plugins are unaffected: workers evaluate the server's
   built scripts. Cost: a build at start (the kit's test worker 55-100 ms, p2's session worker 215-250 ms, 4.2 MB of
   code); a fork then loads the entry and its static chunks (the kit's test worker 60 ms instead of 360 ms from source,
   p2's 350 ms instead of 760 ms; on a phone, splitting and the child entry took p2's fork from 690 to 301 loaded
@@ -3548,14 +3618,22 @@ entry. Opinionated and small: an app is its API, its built-in plugins and a star
   "apply changes" call builds and rolls out to the server, then every running worker. The kit serves it to the owner
   as a remote object on the server, `AppChanges` (`chord.app.changes`, params `{}`; decision "The kit serves the reload
   control", owner, 2026-11-11; not built yet): state `marks` (the plugins component's state: `dirty`, `install`, `set`,
-  `base`) and `apply()`, which runs `applyChanges` and answers each step's host and the plugins whose new code failed
-  and kept the old; any other principal is refused `forbidden`. Pages, terminals and agent tools use the one object.
-- **Restart needed:** `plugins.state.base` compares base code with what runs by content (§21, the reload loop, with
-  its one latched exception): the app's `base` files and directories hashed at start, the server's own code (a
-  best-effort static scan of its entry, `process.argv[1]`, bundled by esbuild with the server's conditions only to
-  record what it reads: the literal imports of the start script's graph, lazy ones included, never a computed
-  `import(x)` or a loader's module; an unresolved import left out, a failed scan reported), and the bytes each base
-  read (the page's, the terminal's, each worker kind's), compared once when the kit watches them and at every change.
+  `base`) and `apply()`, which runs `applyChanges` and answers each step's host, the plugins whose new code failed
+  and kept the old, and the base files a restart would apply (`restartNeeded`); any other principal is refused
+  `forbidden`. Pages, terminals and agent tools use the one object.
+- **Restart needed** (decision "A base change answers restart needed"): `plugins.state.base` compares base code with
+  what runs by content (§21, the reload loop, with its one latched exception): the app's `base` files and directories
+  hashed at start, the server's own code (a best-effort static scan of its entry, `process.argv[1]`, bundled by esbuild
+  with the server's conditions only to record what it reads, in the base child, killed at the close: the literal
+  imports of the start script's graph, lazy ones included, never a computed `import(x)` or a loader's module; a static
+  import of a file that does not resolve recorded as gone, any other unresolved import left out, a failed scan
+  reported), and the bytes each base read (the page's, the terminal's, each worker kind's), compared once when the kit
+  watches them and at every change. A base that did not build is recorded as never built (its entry with a hash no
+  bytes have), so `base` stays set until a restart builds it. `applyChanges` answers the rollout's result and
+  `restartNeeded`, the base files changed (in order, after the apply's sweep: every save completed before the call
+  counts); nothing is rebuilt or restarted live. An apply during the start's recording (before `app.baseWatched`
+  settled) waits for it, bounded by its context and the close, so its answer covers the code the start records; once
+  its rollout ran it never rejects (the answer waits for comparisons under way or the close, not the caller).
   The bases' records and the scan are added after the start, off its path (`app.baseWatched`; until it settles `base`
   is not known; the close does not wait for it): the server answers meanwhile. The latched exception covers the
   window between Node loading the server's modules and the scan reading them; an edit whose timestamps do not show it
@@ -3569,7 +3647,9 @@ entry. Opinionated and small: an app is its API, its built-in plugins and a star
   kind's. A base that fails to build is reported (`AppError` `base_build`) and fails only what needs it: the page and
   the surface's files answer 503, the kind's workers fail their start; the server runs on, and a restart builds again.
   An Apply waiting at a surface's step for its initial build stops when its context is aborted (the build goes on: it
-  is shared). The scan of the server's own code runs after the builds. Workers are forked with
+  is shared). The kit's close first ends its own work, the context its surfaces were made with and its scan runs in: a
+  surface's build under way and the scan stop, their children killed, before HTTP drains the requests, so a request
+  waiting for a stalled build answers 503 and the close does not wait for it. The scan of the server's own code runs after the builds. Workers are forked with
   `NODE_COMPILE_CACHE=<dataDir>/cache/node`, and each kind's worker base is written to
   `<dataDir>/cache/workers/<kind>/` at its first fork (emptied first, removed at close), only while the start holds the
   data directory's lock: a build that ends after its start closed writes nothing. The path stays the same, so Node's compile
@@ -3587,11 +3667,15 @@ Decision "Slice 11's points", "Slice 11, P3" to "P9", and "Tutorial gaps" (1) (p
   with its connection loop (p2's `keepConnected`), loading and applying the plugins' web facets. A base bundle per
   client kind built on the server from the app's entry (content-hashed; packages resolved with the server process's
   conditions unless the app gives its own, so a page runs the Chord source the server runs; the fonts, images and
-  WebAssembly its stylesheets name are files under `assets/`, named by their content); at page load the kind's
+  WebAssembly its stylesheets name are files under `assets/`, named by their content; built in the base child, which a
+  surface's `close()` or its context's abort kills); at page load the kind's
   current plugin set as one combined file named by its hash, later changed plugins one script each, each a script that
   registers itself (no eval); new scripts apply in place (`host.reload` in the page), their stylesheets (named by their
   content) loaded before and each plugin left with the stylesheet of the code it runs; pages learn of them through an
-  object the web component serves (the current set); a base code change reloads the page. A client starts without its
+  object the web component serves (`WebScripts`, version 2; `TuiScripts` for terminals), whose state says where the
+  scripts stand: `{ kind: "building" }` until the surface's first set, then `{ kind: "built", set }`; the surface's
+  local object follows the build's state (`self.follow`), so nothing is pushed and a client holding it during the build
+  gets the first set when it lands; a page reloads when it sees another base (after the server's restart). A client starts without its
   server (a page renders offline, a service worker's kept page): it follows the scripts object in the background and
   applies the set shown when following begins as well as later ones.
 - **The connection loop** (`surfaces/connection.ts`, decision "Slice 11, P6"; the same loop in a page and a terminal's
@@ -3604,7 +3688,7 @@ Decision "Slice 11's points", "Slice 11, P3" to "P9", and "Tutorial gaps" (1) (p
   network just woken), one question at a time (closes while one is open ask nothing more); a "no" stops the loop, and
   an attempt it ends is reported `waiting`. A client asks the server's base there: another one stops the loop, then
   calls `outdated` (a page reloads). States: `connecting`, `connected` (the socket opened), `waiting`.
-- An app with an HTTP stack of its own (p2) serves the surface's files itself (`webSurface(..., { routes: false })`:
+- An app with an HTTP stack of its own (p2) serves the surface's files itself (`webSurface({ routes: false, ... }, context)`:
   the surface contributes no `Http` routes and gives `file`, `pageAssets` and `base`); a page styling itself turns the
   kit's themes off (`startPage({ themes: false })`: no `Themes` provider, nothing written on `:root`); a page built
   offline and served elsewhere (p2's Cloud Brain page)
