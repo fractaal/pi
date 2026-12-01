@@ -1,6 +1,6 @@
 # Things, workspaces and access: decisions
 
-The decisions behind the target API (`target-api.md`), items 1 to 175 (171 is reserved for the families item), newest
+The decisions behind the target API (`target-api.md`), items 1 to 182, newest
 last, with who decided and why. Later items win over earlier ones; `target-api.md` states the result and wins where an
 old item differs. Items marked RECOMMENDED or "main session, reversible" were decided without Mario and stand unless he
 overturns them. References to review notes and scratch files of the time are kept as names only; those files are not in
@@ -157,8 +157,8 @@ not yet agreed; OPEN = undecided. Supersedes the overnight story ((scratch notes
     includes Write). The everyday UI speaks only the four words, for a person, a group, everyone here, the agents
     and guests; bundles stay underneath for the rare finer case. Levels are data the things plugin reads; the share
     and the Setup pane need no knowledge of kinds (`levels.md`).
-37. DECIDED (Mario): a kind declares **`defaultSettings`** and **`defaultGrants`** (was `settings.initial` and the
-    kind's `initial` rows). `defaultGrants` may be written in levels (`{ everyone: "write", agents: "write" }`).
+37. DECIDED (Mario): a kind declares **`defaultSettings`** and **`defaultTicks`** (was `settings.initial` and the
+    kind's `initial` rows). `defaultTicks` may be written in levels (`{ everyone: "write", agents: "write" }`).
 38. PROPOSED: **a share's guest access is one level setting:** guests get None, Read or Write on the session, on
     everything here, and on anything added later. The share writes its guest group's rows from the level, with
     itself as the source; deleting the share removes them. The per-kind map of decision 28 is dropped. Guests stay
@@ -479,7 +479,7 @@ problem and recommendation.
 
 99. DECIDED (Mario, 2026-11-26): **the owner gets every tick meant for people** (ticks with `for: "people"` or
     `"all"`), not agents-only ticks, on every thing available where they are (refines 78; things1's open point 3).
-100. RECOMMENDED (Mario's direction, 2026-11-26; replaces 98's `readOnly`): **`defaultGrants.guests`**, beside
+100. RECOMMENDED (Mario's direction, 2026-11-26; replaces 98's `readOnly`): **`defaultTicks.guests`**, beside
     `everyone` and `agents` (all three optional; absent: nothing). `everyone` and `agents` are written as grant rows
     at every link (minus what the linker unticked); later plugin versions do not touch rows already written.
     `guests` is never written per thing: a share writes one row for its guest group with its level (Read: each
@@ -541,7 +541,7 @@ problem and recommendation.
     power comes great responsibility"), not something the API guards against. General rule: we don't guard against
     plugin authors' programming errors; the guide says it.
 
-112. DECIDED (Mario, 2026-11-26): **grants are one row per tick**: `things.grants (workspace, thing, partyKey, party,
+112. DECIDED (Mario, 2026-11-26): **grants are one row per tick**: `things.ticks (workspace, thing, partyKey, party,
     tick, gives: bool, ticksVersion, source, sourceKey)`, key (workspace, thing, partyKey, tick, sourceKey). `gives:
     true` gives the tick; `gives: false` withholds it from that party by every route (106). One checkbox in the
     Settings view is one row: ticking an inherited tick off writes `gives: false`; resetting deletes the row. Replaces
@@ -812,7 +812,7 @@ problem and recommendation.
      per thing; the `deleted` hook runs again when the last ends (no timers); a row left at start gets one final run;
      the server's admission denies a thing whose row is gone; kinds' gone tables go; rules: await what you start,
      background work only updates existing rows. Linear issue under area:services records it with T/H/C as
-     alternatives.
+     alternatives. (Since T1's polish the pending row is a persisted job, `things.retire`: item 181.)
 166. DECIDED (Mario, 2026-11-28): subagents: for now queued messages are still delivered whatever happens to the
      subagents thing; deliver vs dequeue is decided once the subagents plugin is done (ERNDL-1193 comment); losing Use
      only stops offering the tool. `HeldChange`/`changes` and the
@@ -853,17 +853,20 @@ problem and recommendation.
        `conversationKey(ROOT_CONVERSATION_ID)`.
      - **Target tables:** `things.things` gains `familyMember`, `version`, `config`; new `things.pending-makes`,
        `things.seeds`, `things.requests`, `things.approvals`, `things.secrets` (a vault reservation is a row with
-       `reserved: true`), `things.preferences`; deletion keeps `things.pending`.
+       `reserved: true`), `things.preferences`; deletion keeps `things.pending` (since T1's polish a persisted job,
+       `things.retire`, item 181).
      - **Following live state:** `againWhen(watchables, decides)` in `/v1/worker` builds a part's `again`: it calls
        `refresh` when one of the `decides` results changes (`===`), and answers the stop; no part writes its own.
      - **Session-scoped objects:** `HarnessSession.hold(Contract, params, ctx)` holds an object as the session's
        worker for the worker's life, once per contract and params, shared by parts (the login part's `SessionModels`);
-       `WorkerRuntime` and `self.open` stay out of the parts' API.
+       `WorkerRuntime` and `self.open` stay out of the parts' API. (Item 180 changes the lifetime: a plain reference
+       for as long as `ctx` lasts.)
      - **`session.make`** answers `{ thing, held }` once the thing is in the published held list; tools never wait for
        the held list themselves. A make the agent couldn't hold is refused as an ordinary error (decision 168), so
        there is no `notHeld` answer.
      - **Agent author names:** `useNames().agent(session)` is the session's name for readers present in that session,
-       else "an agent" (decision 96; was "an agent from another session").
+       else "an agent" (decision 96; was "an agent from another session"; `useAgentName(session)` since T1's polish,
+       item 178).
      - **Reference items:** what no tutorial chapter teaches is marked *(reference)* in the doc's tables, nothing else
        changes.
      - **Still open, linked:** a remote machine's worker part ([ERNDL-731 pi-env and devices](https://linear.app/earendil/issue/ERNDL-731)),
@@ -902,7 +905,7 @@ problem and recommendation.
        gives them with `set` / `setFolder`. Why: with Edit only, people other than the maker and the owner weren't let in
        on the instructions that shape their agents. Skills' method `read` (main's name) is renamed `readSkill`; the tool
        stays `skills_read`. Why: with a people tick `read` that doesn't give a method `read`, the one name meant two
-       things: `withGranted(ref, "read")` and `granted.has("read")` asked for the method, the Who may column "Read" for
+       things: the old member check and `granted.has("read")` asked for the method, the Who may column "Read" for
        the tick.
      - **(c) Project defaults:** projects keep seeding their own session defaults, prefilled from Coding's; a later change
        of Coding's model doesn't reach existing projects (as target §8 and §20 already say).
@@ -1018,3 +1021,218 @@ problem and recommendation.
      the coding and project family members and the app view](https://linear.app/earendil/issue/ERNDL-1275) §1.3-1.5; the
      design page
      https://radius.earendil.com/artifact/01m8mankstfk3txxsta8x0175c.
+
+## The things layer's core (ERNDL-1244, 2026-11-30)
+
+171. DECIDED (main session for Mario, 2026-11-30): **families' registries are three shared registries, one per
+     host** (`things.family-members.server`, `.worker`, `.page`), served by the things plugin, each a map by family, then
+     family member name. A facet contributes a member's part with its host's helper
+     (`thingFamilyMemberServer`, `thingFamilyMemberHarness`, `thingFamilyMemberPage`, each `(self, Member, part)`),
+     through the setup-scoped collector, once per shared registry, and may bring members of several families (an ssh
+     plugin: a machine and a login). No `.value` on a token (a registry has a value
+     per host); a held thing carries its family member's worker part as `HeldThing.familyMemberPart`, and server code
+     reads a family's members through `familyMembersOf(self, Kind)` (ERNDL-1245). Rejected: a registry per family
+     served by the family's plugin (`serveFamily` in every family facet); the view as the shared token typed per family
+     (a facet with two families refused).
+176. DECIDED (main session for Mario, 2026-11-30; built in ERNDL-1244): **the access index never patches access, and
+     patches facts that decide no access by key.** Links, grants, switches, members and workspace lines are read again
+     whole for a touched workspace. A thing's name and family member (with the member's declaration) live in the index's
+     facts map, one entry per thing a loaded workspace links, shared by every workspace linking it and dropped with the
+     last; a commit names the things whose facts changed, each is read once by key (not when a re-read of a workspace
+     linking it brought them), and the watchers at or below a workspace linking it are asked. A link count is no
+     answer's: `things.things.linkCount` is kept by the store in the same commit as every link, unlink and workspace
+     clear for ERNDL-1248's lists, and neither read nor told by the index (T1's polish dropped it from the facts map).
+     Why: `name` on every reference made a rename re-read every workspace showing the thing (6 reads, 114 ms to 1,000
+     holders); now one keyed read.
+177. DECIDED (main session, 2026-11-30; amends 112 and the version rule of 172): **a tick row at a version the history
+     lacks fails closed.** A given row counts for nothing; a withheld row withholds every tick of the kind from its
+     party there; both are reported once per row. Rejected: both count for nothing (a code downgrade or a new history
+     base would lift a ✕).
+178. DECIDED (main session, 2026-11-30, with b1244's builder decisions; reversible): `linkThing` checks Link in a
+     workspace above where the thing is linked (one keyed read of the link per workspace above) and that it is available
+     here (not main's "Link wherever it is linked"); the owner's answers are made per thing (each carries its name);
+     `Workspace.makeGroup` makes a workspace-managed group, a `people`-managed group is changed by owners only until
+     manager edits are designed; the owner's picker reads every person and group; sign-ins are read by key for each
+     request, in the transaction that writes what the check makes due (its last use at most once a minute, or its end:
+     concurrent uses write once; first kept in memory by id: T1's polish dropped the mirror); the owner provider's route
+     sits under `/_p4/sign-in/owner/`; an agent is named by `useAgentName(session)`, a plain hold of the session's
+     `Workspace` (first a page cache of holds behind `useNames().agent`); an admission builds its decision as it is,
+     with no cache per answer (Chord reads an equal decision as equal and rebuilds nothing; the cost, measured in
+     performance.md, is a new decision per holder on a rare event such as a member's uninstall); main's list probes,
+     `@open`, settings and `ticksVersion` are not carried; `Group.members` lists one row per source that put a person
+     in; a group's presence is a view of the access index widened to `Group`'s whole admission (`GroupAccess`: change,
+     see or nothing), which looks for the group's presence only where its lines and the caller's meet (the picker
+     check's rule: keyed reads of the lines, never the caller's whole region); `Group.info` is the group's row as its
+     admission read it (a group's name and manager never change), so a group removed while held denies and fails
+     nothing; the sign-in plugin's link check judges a link by the token it carries (a token of its own shape whose
+     sign-in is gone closes it; another authenticator's, a test server's, are left alone), so a reload between a link's
+     authentication and its open changes nothing; `SignIns.urlToken({ signIn, path })` is asked by the server code
+     serving the person, which names its caller's sign-in (`SignIns` is a local contract: a call to it has no signed-in
+     caller); `SignInFlow.identify` maps an identity to a person the provider already knows (the owner link's: the
+     machine owner's identity must exist before `complete({ makes: "none" })`; rejected: `complete` taking a known
+     person, a second path through it), at the cost of one identity row written per owner sign-in; `complete` takes the
+     sign-in's `label` and `kind` (browser or device), which the provider knows and `/me` lists; the sign-in plugin's
+     idle routine ends sign-ins unused for 400 days, following the earliest with a live query, also those already due
+     when the plugin starts (their links closed: a reload keeps the base's).
+
+## Families' consumers (ERNDL-1245, 2026-11-30)
+
+179. DECIDED (main session for Mario, 2026-11-30; the rows' plugin and default ticks with Mario's answers for the add
+     dialog; reversible): **what uses a family's members.**
+     - **Make per family member** (`@make:<kind>/<member>`, a member's `makers` capping it, an uninstalled member never
+       offered) is built with `makes` (ERNDL-1246), not here: there is no `makes` to cap before it.
+     - **A removed member's things** keep `implement` running for their holders with `familyMember: undefined` (the
+       family shows a status); none of the member's code runs: its make is refused, a deleted thing's `deleted` hooks
+       (the member's and the family's) wait whole until a member that reads the thing's declaration registers (its
+       delete's run waits: a downgrade's older code, or another plugin's declaration, never clears what this one
+       made). Rejected: denying the holders while it is out. A family's `one` thing waits, unreported, for its member;
+       its make's failure is reported once per registration of the kind (its hooks' contribution, made anew whenever a
+       facet registers the kind: its declaration alone stays the same across a reload of its facet) and of the member,
+       and an attempt failing while either changed is made again with the new ones (rejected: one report per kind's
+       declaration, which an absent member, or a reload with the same declaration, used up). Its `workspaceGone` follows
+       the rule for kinds (the hooks registered when a workspace goes run); remembering gone workspaces for every member
+       ever seen would grow without bound.
+     - **Config** is a reserved field of a member's make input: its schema is the member's `config` itself, required,
+       in an input that is an object schema (a union could carry a `config` the rule can't pin, so the declaration
+       refuses it); without it a thing starts with `{}`, which the member's schema must accept (else the server reports
+       the member and doesn't install it); a present `null` is stored as `null`. The first config is checked against
+       the schema before any `making`. `writeConfig` is checked in the store's write against the member registered
+       then (installed, the stored config one its code reads, the schema accepting it): a check made before the write
+       could pass for code that changed while the write queued, and a downgrade's write would overwrite a newer config.
+       Rejected: config passed beside the input.
+     - **One plugin serves a member name**, as one serves a kind: `thingFamilyMemberServer(host, Member, part)` serves
+       an object of its own per member (`<family>.<member>.member`), so a second plugin serving a member of a name
+       another serves fails to load, its error naming the member and the plugin serving it, and the first keeps
+       working. Rejected: the registries' "first by plugin name wins" for members (a plugin loaded later with an earlier
+       name would take another plugin's members and their things).
+     - **A member's identity is its name, version and declaration:** the declaration's fingerprint (Chord's normal-form
+       hash of its config schema) is recorded with each thing beside its version, as Chord matches a contract by name,
+       version and fingerprint. Declarations of a name at one version with other config schemas are two members (one
+       plugin's code edited in place, or another plugin installing the name once the first is gone): a thing written
+       under the other declaration counts as not installed (as a newer version does), its config never handed to code
+       that reads it otherwise; `get(Member)` finds only a member of the token's declaration; an equal declaration from
+       another plugin is the same member. So a config schema changes
+       only with the member's version: changed in place it fails closed. Options were also: recording the declaring
+       plugin with the thing (breaks a plugin renamed or moved with the same code), and requiring every plugin reusing a
+       name to keep one schema and migration contract, unchecked (breaks silently); both rejected. The fingerprint
+       covers the config schema alone, not the make input: with the input, an optional make field added at the same
+       version made every existing thing unavailable, and members without a config (workspace members) were checked
+       for nothing; they and `defineThing` kinds record none. A stale make input is refused by the server's own check
+       of it. Workers and pages match it too: a host uses a member's part only of the server's declaration (the same
+       version and fingerprint), so in a rollout across hosts the code before gives no part, not a stale one.
+     - **A config across versions:** a member declares `migrate(old, from)` with its config's first change of meaning
+       (as a preference does); an older config reads through it, a newer one (a downgrade), or one of its version under
+       another declaration, fails closed: the thing counts as not installed, reported where a holder's admission finds
+       it, once per thing and declaration across holders, forgotten at the thing's deletion. Rejected: reporting from
+       the workspace reads (a downgrade under a holder reads no workspace) and a new member name per schema change. A
+       worker's or page's part follows it per thing: the holding passes the thing's answer (its member's version and
+       fingerprint), and a thing the installed member can't read has no part.
+     - **Server code outside `implement`** binds a thing's member through `familyMembersOf`'s rows (`part(thing)`, each
+       call reading the thing's config by key); `get(Member)`, by the member's token, finds only that member of the
+       family with the token's declaration. No row hands out a member's part unbound: an unbound `server` part with the
+       config passed by the caller was planned for a login's sign-in start, and dropped once each credential flow
+       carries its own provider (nothing else called it). `get` and `all` read the registry at each call (their rows
+       hold functions, which no Chord derive carries; a part is read at each use, as Chord's registry entries are, so a
+       same-version reload of a member needs no notice); `installed` is the JSON derive of the same registry value, rows
+       without parts, which a consumer follows to start and stop its work per member (a login's catalog loop). Rejected:
+       a native change source firing on every part replacement (the read-at-use rule covers it). Rows carry the member's
+       plugin and own default ticks (the add dialog groups by the first and previews the second); server rows carry no
+       `installed` field (every one is), page rows do.
+     - **Installedness is the admission's:** a family's thing is admitted with its member installed or not, read from
+       the server's registry beside the caller's answer (which carries the thing's family member and the member's
+       declaration its config was written under); an unchanged installedness is an equal decision. So only an install or
+       an uninstall re-admits a member's holders; the member's own reload re-admits nobody, its bound part calling the
+       code registered at each call. Rejected: the access index computing it (every loaded workspace read again on any
+       registry change).
+     - **Pages and workers follow the server:** their registries keep every plugin's part of a member, and a host uses
+       the part of the plugin the server installed the member from (`ThingKindsView` carries the server's members),
+       so a host's own first-by-plugin choice never differs from the server's.
+     - **A family's server functions** answer a promise and take a context last, with nothing after it (checked in
+       `defineThingFamily`'s types): the binding reads the thing's config with that context. It binds them by name
+       wherever the part defines them (its own properties, a class's method, or a getter answering one, read only at a
+       call), the part as `this`.
+
+
+## The harness core (ERNDL-1265, 2026-11-30)
+
+180. DECIDED (Mario and the main session, 2026-11-30; built in ERNDL-1265): **the harness on a session's worker.**
+     - **Its inputs are registries it declares:** `HeldThings` (what the agent holds) and `SessionSettings` (what the
+       session's people and agents chose), both base-internal and contributed by the sessions plugin, so the harness
+       core lands before the agent thing and never reads `SessionFacts`; tests give both as fixtures. The worker's
+       reporter (run states, conversations, newest answers, the earliest sleep) is the sessions plugin's. The worker
+       counts busy while a task can run and while its current deadline publication is not acknowledged by the server
+       (an acknowledgement counts for its own publication only), so an idle stop never strands a sleep.
+     - **One Durable registry, kept in place:** the harness's own extensions and the always-installed ones
+       (`HarnessPlugins`) installed at open, each kind's extension under the kind's name, replaced in place, a new kind
+       appended, never reordered; one owner per name, departures before arrivals; a refused install leaves its kind
+       out, reported. A part's effect runs once per part function, after its extension is installed and before work
+       resumes; its new tasks wait for it.
+     - **Readiness:** a resume and a submit wait, within one bound of 10 s, for the holding's first value applied,
+       every give's `ready` and running effect, and the settings applied; past the bound they go on, reported. A
+       give's `ready` is called once, in a context that ends with the give, and every caller's wait is its own (a
+       caller that leaves keeps nothing waiting).
+     - **Settings:** the row is the desired state and Durable's agents the applied one. Each follow (on a change of
+       the settings or of the composed models, one at a time) makes the agents match in one commit: it reads each
+       walked conversation's record and agent, configures an own model only once the composed models offer it, an own
+       compaction as given (`null` clears, absent leaves an inherited one), the session's model into a root without
+       one; a new top-level conversation is made with the session's model as it is then (one the models lack waits in
+       memory). The commit ends by checking that the settings and models it started from are still the latest, else it
+       is discarded and the next follow reconciles from what Durable holds. Durable doesn't wait for a model it doesn't
+       know (a run ends `no_model`), which is why nothing is configured before it is offered. Rejected: resolving the
+       model at each submit (Mario: settings are decoupled from submit), stored start intents, a diff against the last
+       row followed (a pass stopped part-way left it untrue).
+     - **`session.hold`** is a plain reference held as the session's worker while the context it is given lasts (a
+       give's `ready` context, or an `effect` context), and until the harness closes; Chord shares one wire hold among
+       a host's references to one object, so the harness keeps no cache. A tool's one-call objects go through
+       `chord(fn, context)`. This changes the API rework's "held once per contract and params for the worker's life".
+     - **Run settings:** `HarnessSettings`, each top-level field from the first contribution by plugin name that sets
+       it, a second reported, an object field never merged across plugins; read at each use.
+     - **Images:** the worker has one image processor (`WorkerRuntime.images`), and the harness fits every tool
+       result's image to the conversation model's limits before it is stored (Durable's `fit-images`, after the
+       always-installed extensions).
+     - **Testing a part in the real harness:** `plugins/harness/test/world.ts` for the built-in plugins;
+       `testHarness` in `/v1/testing` for third-party ones is
+       [ERNDL-1331 p4: testHarness in /v1/testing for third-party plugins' harness parts](https://linear.app/earendil/issue/ERNDL-1331).
+
+## T1's polish (ERNDL-1244, 2026-12-01)
+
+181. DECIDED (main session, 2026-12-01, T1's polish; the dup sweep, the restart rule with Mario): **what is due after a
+     commit is a persisted Chord job of the things store, not a table of its own.** A removed thing's delete
+     (`things.retire`), a cut workspace's removal (`things.remove`), the telling of a cleared workspace's kinds
+     (`things.gone`) and a removed person's sign-outs (`things.sign-out`) are started in the commit that makes them due
+     (`tx.start`; the first three keyed by the thing or the workspace, one run each; a sign-out unkeyed, one run per
+     commit that removed persons), persisted with `resume: "rerun"` (the work is safe to repeat). A run waits for what
+     it needs with `until` (a plugin serving the kind with a member that reads the thing's declaration; the sign-in
+     plugin's `SignOuts`), looks each hook up as it calls it (a plugin reloaded during the one before is called on its
+     new code, one gone is skipped), retries what throws with backoff (1 s doubling to 60 s, without end, its attempts
+     and last error in the run's state), and is never given up: Chord ends a run cut off by five crashes in a row
+     (`restart_limit`, across process starts, since a crash kills the process), and its finish starts it again carrying
+     the incarnation of the process the finish ran in; in that process the run waits for new code (another registration
+     of the kind's hooks or family member, of any hooks for a telling, another `SignOuts`; the removal, the store's own
+     code, for the next process), and a later process start retries it at once (possibly new code), so a hook still
+     broken crashes at most five times per process start, each reported. A kind's registration is compared by its
+     contribution's value: a registry composes new entries for every kind when one plugin changes, which is no new code
+     for the others; a telling's wait (any kind's hooks) compares every name and value, since a registry also composes a
+     new table for a contributor that shows nothing new (a family member it refuses, the same hook object again). A run
+     let through records it in its state (`passed`), so its rerun after a reload of the things plugin doesn't wait
+     again. The shared pieces are `jobs.ts`'s (`chainOnRestartLimit`, the finish of every job; `passCrashGate`;
+     `retrying`; `untilRegistrationChange`, `untilAnyRegistrationChange`, `untilRegistered`). Rejected: hand-made
+     runners (a table, a map of what runs, a backoff loop and a re-read at every start and hooks change), whose routine
+     kept a store attempt serving through a reload; restarting a chained run at once (a crash loop); a persisted
+     identity of code (no object can read one); comparing a kind's registry entry (another kind's reload would release
+     its crashed run).
+182. DECIDED (Mario, 2026-12-01, by voice; built in T1's polish): **a person's or an agent's acts by hand are no one's
+     to take back, and a source's persons stay only for what others gave them.** `Source` gains `{ kind: "manual" }`: a
+     put-in, a member added or a group made by a person or a session's agent records it (as ERNDL-1247's cells set by
+     hand), so removing a person removes only what names them (their memberships, tick rows given to or withheld from
+     them, switches about them, their sign-ins) and what they did for others stays; a setup agent manages people for the
+     workspace's people, so deleting its session takes no one out. `madeBy` keeps the person or agent, as history. A
+     cleanup (`deleteEverythingFrom`) takes only an automated source (a thing, a sign-in provider, a plugin), by its
+     type. A person such a source made survives its removal only if someone else gave them something: put in somewhere,
+     a membership in another group, a tick row naming them. The rows about them they wrote themselves (a maker's own
+     rows, sourced as them) keep no one and go with them; the things they made stay, with `madeBy`. A row by hand counts
+     as given, whoever did it: `manual` records no doer, and a person a source made can give themselves something only
+     with Manage people, which someone else gave them, so they would stay anyway (a doer is ERNDL-706's to add if person
+     removal needs it). Why: a share's guest who wrote one note became a permanent person with a live sign-in; and
+     removing Mario's wife must not drop the kids she put into Family. Rejected: the acting person as the rows' source
+     (their own removal or a cleanup by it would take back what they did for others).

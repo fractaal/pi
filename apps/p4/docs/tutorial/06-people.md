@@ -123,7 +123,7 @@ Coding, her work app beside Family? No: then whoever manages Family's people wou
 | Managed by | Who changes its members | Example |
 |---|---|---|
 | a workspace | holders of Manage people in that workspace | Kids, managed by Family |
-| people | its named managers, and owners | a group Anna keeps herself |
+| people | the owners (named managers come later) | a group Anna keeps herself |
 | a share | the share (its guest group) | Weekly shop's guests |
 | a sign-in provider | only the provider | a company's groups from SAML or Radius |
 
@@ -208,8 +208,8 @@ Until now notebooks gave guests nothing under a Read share. One line in the note
 
 ```ts
 // excerpt: notes/contract.ts
-// NotesKind as in chapter 4, with `guests` added to its default grants
-  defaultGrants: { everyone: ["read", "write"], agents: ["read", "write"], guests: ["read"] },
+// NotesKind as in chapter 4, with `guests` added to its default ticks
+  defaultTicks: { everyone: ["read", "write"], agents: ["read", "write"], guests: ["read"] },
 ```
 
 - **`guests`** names the ticks a Read share gives its guest group on things of this kind: people ticks only, and
@@ -231,7 +231,7 @@ imports only p4's entry points, never another plugin's files, so an app drawing 
 ```tsx
 // things/invite-guest.tsx
 import { useState } from "react";
-import { withGranted } from "@earendil-works/p4/v1";
+import { withTicks } from "@earendil-works/p4/v1";
 import { useAction, useMessages, useWorkspace } from "@earendil-works/p4/v1/web";
 import { messages } from "./messages.ts";
 
@@ -239,7 +239,7 @@ import { messages } from "./messages.ts";
 export function InviteGuest({ session }: { session: string }) {
   const held = useWorkspace(session);               // loading | denied | ready { ref }
   const ws = held.kind === "ready" ? held.ref : undefined;
-  const manage = ws && withGranted(ws, "invite");                 // absent without Manage people here
+  const manage = ws && withTicks(ws, "managePeople");            // absent without Manage people here
   const [name, setName] = useState("");
   const [url, setUrl] = useState<string | undefined>(undefined);
   const action = useAction();
@@ -267,7 +267,7 @@ The texts it adds to the plugin's `messages.ts`:
     remove: "Remove",
 ```
 
-- **`withGranted(ws, "invite")`** is the Manage people check on the page: without it there is no button. The server
+- **`withTicks(ws, "managePeople")`** is the Manage people check on the page: without it there is no button. The server
   checks again when the link is made and when it is used.
 - **The link is shown once.** p4 keeps only a hash of its secret; Anna sends it herself.
 
@@ -278,16 +278,16 @@ group's manager change them:
 
 ```tsx
 // things/group-members.tsx
-import { withGranted } from "@earendil-works/p4/v1";
+import { sourceKey, withTicks } from "@earendil-works/p4/v1";
 import { useAction, useGroup, useMessages, useWatch } from "@earendil-works/p4/v1/web";
 import { messages } from "./messages.ts";
 
 /** A group's members, for whoever may see them; Remove for whoever passes the group's manager check. */
 export function GroupMembers({ group }: { group: string }) {
   const ref = useGroup(group);                                    // Reference<Group> | undefined
-  const info = useWatch(ref?.info);                               // { name, managedBy }
-  const members = useWatch(ref?.members);                         // { rows: { person, name }[], moreAfter }
-  const change = ref && withGranted(ref, "addMember", "removeMember");
+  const info = useWatch(ref?.info);                               // { group, name, managedBy }
+  const members = useWatch(ref?.members);                         // { rows: { person, name, source }[], moreAfter }
+  const change = ref && withTicks(ref, "change");
   const action = useAction();
   const { t } = useMessages(messages);
   if (info === undefined) return null;
@@ -297,7 +297,7 @@ export function GroupMembers({ group }: { group: string }) {
       <h3>{t("members")}</h3>
       <ul>
         {members?.rows.map((row) => (
-          <li key={row.person}>
+          <li key={`${row.person} ${sourceKey(row.source)}`}>
             {row.name}
             {change && <button onClick={() => action.run((ctx) => change.removeMember({ person: row.person }, ctx))}>{t("remove")}</button>}
           </li>
@@ -309,6 +309,8 @@ export function GroupMembers({ group }: { group: string }) {
 }
 ```
 
+- **A member put in by two sources is two rows** (`source`: who put them in, `manual` for a person's or an agent's
+  act by hand, else the share, provider or plugin that did), so taking one out leaves the other.
 - **`members` is absent for those who may not see them** (a guest, someone present nowhere the group is put in), so
   `useWatch(ref?.members)` stays `undefined` and the list is empty.
 - **`addMember` and `removeMember` come together** with the manager check: for Kids, Manage people in Family. Adding
@@ -380,7 +382,7 @@ sequenceDiagram
 | API | What it does |
 |---|---|
 | `Workspace.invite({ name, role, uses?, expires?, group? })` → `{ url }` | a link that brings a person in as a member or a guest (Manage people; [reference](16-reference.md)) |
-| `defaultGrants.guests` | the ticks a Read share gives guests on things of the kind, live, capped by Everyone here; guests are never Everyone here |
+| `defaultTicks.guests` | the ticks a Read share gives guests on things of the kind, live, capped by Everyone here; guests are never Everyone here |
 | `Workspace.makeGroup({ name })` | a group managed by this workspace, usable only in its subtree |
 | `useGroup(group)`: `info`, `members`, `addMember`, `removeMember` | a group's members, changed by whoever passes its manager check |
 | `Party` | everyone, agents, a person, a group, one session's agents |

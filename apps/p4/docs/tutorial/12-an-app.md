@@ -12,7 +12,7 @@ fix she switches the skills from above off for that session only.
 ## What you'll learn
 
 - **Workspace family members:** your own kinds of workspace with `WorkspaceKind.familyMember` (`leaf`, `madeIn`,
-  `input`, `defaultGrants`), seeds made in `made` with `makeThing(..., { seed })`, `info.seeds`.
+  `input`, `defaultTicks`), seeds made in `made` with `makeThing(..., { seed })`, `info.seeds`.
 - **An app view:** a family member declaring its app view as data (`app: "coding.app"`), the app's own registry of the
   workspaces it shows (`shows`), its route (`FamilyMemberViewProps`: `{ workspace, route }`), and which view opens (the
   View menu).
@@ -83,13 +83,13 @@ when it is made; everyone in a project allowed to start sessions without anybody
 **Example.** The coding plugin contributes two family members to the workspace family `things.workspace` (all
 workspaces are one family, [chapter 9](09-families-machines.md)): `coding.coding` and `coding.project`. Project
 declares `madeIn: ["coding.coding"]` (so "New project" appears only in Coding), a make input with the folder, and
-default grants giving everyone in a project Make for sessions and notebooks. Coding's `made` seeds the shared things;
+default ticks giving everyone in a project Make for sessions and notebooks. Coding's `made` seeds the shared things;
 a project's `made` seeds its own defaults and rules. Coding declares its app view as data, `app: "coding.app"`, and
 its page part registers that view. A project has no view of its own, and a session's own view (its transcript) comes
 after the inherited app in the order, so both open in the coding app, which shows them through its own registry of the
 family members it knows.
 
-**Rule.** Workspace family members differ by data (leaf, make input, `madeIn`, default grants, views) and by what
+**Rule.** Workspace family members differ by data (leaf, make input, `madeIn`, default ticks, views) and by what
 their `made` seeds. All share the `Workspace` contract and the same workspace ticks.
 
 *The coding app's tree: each workspace family member seeds its things after its commit; the session's agent thing is
@@ -260,7 +260,7 @@ export const Project = WorkspaceKind.familyMember("coding.project", {
   makers: "people",
   madeIn: ["coding.coding"],
   input: obj({ folder: str(), machine: opt(str()), model: opt(ModelChoice) }),
-  defaultGrants: {
+  defaultTicks: {
     everyone: [makeTick(WorkspaceKind, SessionWorkspace), makeTick(NotesKind), "link", "hide", "rename"],
     agents: [makeTick(NotesKind)],
   },
@@ -274,7 +274,7 @@ export const Coding = WorkspaceKind.familyMember("coding.coding", {
   makers: "people",
   input: obj({}),
   app: "coding.app",                                     // its app view: Coding is the coding app's workspace
-  defaultGrants: { everyone: [makeTick(WorkspaceKind, Project)] },
+  defaultTicks: { everyone: [makeTick(WorkspaceKind, Project)] },
 });
 ```
 
@@ -286,9 +286,9 @@ export const Coding = WorkspaceKind.familyMember("coding.coding", {
   without the page reading anything above her.
 - **Everyone in a project gets Make for sessions and notebooks, Link, Hide and Rename.** Leo can start a session in p3,
   hide what comes down into p3, rename p3's sessions. Manage people and Manage ticks go only to the project's maker
-  and whom they give them to; the declaration refuses them in `defaultGrants.agents`.
+  and whom they give them to; the declaration refuses them in `defaultTicks.agents`.
 - **`leaf: false`** lets projects hold sessions. Sessions are leaves (chapter 11).
-- **`Project` comes first** because Coding's default grants name it in `makeTick(WorkspaceKind, Project)`.
+- **`Project` comes first** because Coding's default ticks name it in `makeTick(WorkspaceKind, Project)`.
 - **`NotesKind` comes from `/v1`,** like every built-in kind: the coding plugin never imports the notes plugin's files.
 
 ### `sessions.defaults`: what a new session starts with
@@ -310,7 +310,7 @@ export const SessionDefaultsKind = defineThing("sessions.defaults", {
     use: { label: m("tickUse"), for: "agents", gives: ["defaults"] },
     edit: { label: m("tickEdit"), for: "people", gives: ["defaults", "set"] },
   },
-  defaultGrants: { everyone: ["read"], agents: ["use"] },          // edit: the maker and the owner only
+  defaultTicks: { everyone: ["read"], agents: ["use"] },          // edit: the maker and the owner only
   input: obj({ defaults: SessionDefaults }),
   one: { name: "Defaults", input: { defaults: { model: null, location: null, shared: true, opensWith: null } } },
 });
@@ -325,44 +325,43 @@ coordinator agent read them.
 // coding/server.ts: what Coding and a project make after their commit. Seeds by key, so a retried `made` makes nothing
 // twice and a removed seed stays removed.
 
-import { defineFacet, InstructionsKind, MachineKind, SessionDefaultsKind, SkillsKind, SubagentsKind, CodingToolsKind, until, WorkspaceKind } from "@earendil-works/p4/v1";
-import { makeThing, OneThing, Things } from "@earendil-works/p4/v1/server";
+import { CodingToolsKind, defineFacet, InstructionsKind, MachineKind, SessionDefaultsKind, SkillsKind, SubagentsKind, until, WorkspaceKind } from "@earendil-works/p4/v1";
+import { makeThing, OneThing, thingFamilyMemberServer, Things } from "@earendil-works/p4/v1/server";
 import { askForFirstLogin } from "./first-login.ts";
 import { Coding, Project } from "./contract.ts";
 
-export default defineFacet((_host, self) => {
-  self.contribute(WorkspaceKind.familyMembers.server, [
-    Coding.server({
-      /** After Coding's commit; retried until it succeeds. Seeds what every session below shares. */
-      made: async ({ workspace, by }, ctx) => {
-        const things = await ctx.get(Things, {});
-        await makeThing(things, SessionDefaultsKind, { workspace, name: "Defaults", by, seed: "defaults",
-          input: { defaults: { model: null, location: null, shared: true, opensWith: null } } }, ctx);
-        await makeThing(things, InstructionsKind, { workspace, name: "Base instructions", by, seed: "instructions", input: {} }, ctx);
-        await makeThing(things, CodingToolsKind, { workspace, name: "Coding tools", by, seed: "tools", input: {} }, ctx);
-        await makeThing(things, SubagentsKind, { workspace, name: "Subagents", by, seed: "subagents", input: {} }, ctx);
-        await makeThing(things, SkillsKind, { workspace, name: "Skills", by, seed: "skills", input: {} }, ctx);
-        // Last, so no later step can fail and retry `made` after it asked. Keyed: a retry while the request is still
-        // open answers that one; requests dedupe only open ones, so asking after it was completed would ask again.
-        await askForFirstLogin(workspace, by, ctx);
-      },
-    }),
-    Project.server({
-      /** After the project's commit; retried until it succeeds. `workspace` is the new project, `parent` Coding. */
-      made: async ({ workspace, input, by }, ctx) => {
-        const things = await ctx.get(Things, {});
-        const device = await ctx.get(OneThing, { kind: MachineKind.name });                  // This device
-        const machine = input.machine ?? (await until(device.thing, (id) => id !== "", ctx));
-        await makeThing(things, SessionDefaultsKind, { workspace, name: "Defaults", by, seed: "defaults",
-          input: { defaults: { location: { machine, folder: input.folder }, model: input.model ?? null, shared: true, opensWith: null } } }, ctx);
-        await makeThing(things, InstructionsKind, { workspace, name: "Project rules", by, seed: "rules", input: {} }, ctx);
-      },
-    }),
-  ]);
+export default defineFacet((host) => {
+  thingFamilyMemberServer(host, Coding, {
+    /** After Coding's commit; retried until it succeeds. Seeds what every session below shares. */
+    made: async ({ workspace, by }, ctx) => {
+      const things = await ctx.get(Things, {});
+      await makeThing(things, SessionDefaultsKind, { workspace, name: "Defaults", by, seed: "defaults",
+        input: { defaults: { model: null, location: null, shared: true, opensWith: null } } }, ctx);
+      await makeThing(things, InstructionsKind, { workspace, name: "Base instructions", by, seed: "instructions", input: {} }, ctx);
+      await makeThing(things, CodingToolsKind, { workspace, name: "Coding tools", by, seed: "tools", input: {} }, ctx);
+      await makeThing(things, SubagentsKind, { workspace, name: "Subagents", by, seed: "subagents", input: {} }, ctx);
+      await makeThing(things, SkillsKind, { workspace, name: "Skills", by, seed: "skills", input: {} }, ctx);
+      // Last, so no later step can fail and retry `made` after it asked. Keyed: a retry while the request is still
+      // open answers that one; requests dedupe only open ones, so asking after it was completed would ask again.
+      await askForFirstLogin(workspace, by, ctx);
+    },
+  });
+  thingFamilyMemberServer(host, Project, {
+    /** After the project's commit; retried until it succeeds. `workspace` is the new project, `parent` Coding. */
+    made: async ({ workspace, input, by }, ctx) => {
+      const things = await ctx.get(Things, {});
+      const device = await ctx.get(OneThing, { kind: MachineKind.name });                  // This device
+      const machine = input.machine ?? (await until(device.thing, (id) => id !== "", ctx));
+      await makeThing(things, SessionDefaultsKind, { workspace, name: "Defaults", by, seed: "defaults",
+        input: { defaults: { location: { machine, folder: input.folder }, model: input.model ?? null, shared: true, opensWith: null } } }, ctx);
+      await makeThing(things, InstructionsKind, { workspace, name: "Project rules", by, seed: "rules", input: {} }, ctx);
+    },
+  });
 });
 ```
 
-- **One contribution for both family members:** a facet contributes once per registry.
+- **One object per family member:** each member's server part is served by one plugin (a second plugin serving it
+  fails to load), so each call serves an object of its own that contributes it.
 - **`made` gets `{ workspace, parent, input, by }`:** `workspace` is the new workspace, where the seeds are linked.
 - **`OneThing { kind }`** (chapter 9) finds This device; its `thing` is `""` until it is made, so `until` waits for
   it.
@@ -415,7 +414,7 @@ export const CodingWorkspaces: AppRegistry<CodingWorkspace> = defineRegistry("co
 
 import { useEffect } from "react";
 import { defineFacet, SessionWorkspace, Translations, WorkspaceKind } from "@earendil-works/p4/v1";
-import { CodeIcon, composeAppEntries, FolderIcon, HostedView, type OnPiece, pluginTitle } from "@earendil-works/p4/v1/web";
+import { CodeIcon, composeAppEntries, FolderIcon, HostedView, type OnPiece, pluginTitle, thingFamilyMemberPage } from "@earendil-works/p4/v1/web";
 import { CodingView } from "./coding-view.tsx";
 import { Coding, Project } from "./contract.ts";
 import { CodingWorkspaces } from "./contract.web.tsx";
@@ -429,11 +428,9 @@ type PaneProps = { workspace: string; piece: readonly string[]; onPiece: OnPiece
 export default defineFacet((host, self) => {
   pluginTitle(self, { title: messages.message("plugin"), Icon: CodeIcon });
   host.serve(CodingWorkspaces, { compose: composeAppEntries });   // the app serves its own registry
-  self.contribute(WorkspaceKind.familyMembers.page, [
-    Coding.page({ title: messages.message("coding"), Icon: CodeIcon,
-      views: [{ view: "coding.app", title: messages.message("app"), View: CodingView, shows: CodingWorkspaces }] }),
-    Project.page({ title: messages.message("project"), Icon: FolderIcon, Make: ProjectMake, views: [] }),
-  ]);
+  thingFamilyMemberPage(self, Coding, { title: messages.message("coding"), Icon: CodeIcon,
+    views: [{ view: "coding.app", title: messages.message("app"), View: CodingView, shows: CodingWorkspaces }] });
+  thingFamilyMemberPage(self, Project, { title: messages.message("project"), Icon: FolderIcon, Make: ProjectMake, views: [] });
   self.contribute(CodingWorkspaces, [
     { familyMember: Project.name, Pane: ProjectPane, children: true },
     { familyMember: SessionWorkspace.name, Pane: SessionPane, children: false },
@@ -786,7 +783,7 @@ function subscribeWide(changed: () => void): () => void {
 // Each control reads the nearest thing and writes the one at its level.
 
 import { useState } from "react";
-import { LoginKind, mayMake, SessionDefaultsKind, withGranted } from "@earendil-works/p4/v1";
+import { LoginKind, mayMake, SessionDefaultsKind, withTicks } from "@earendil-works/p4/v1";
 import {
   AddThing, FromLabel, ModelPicker, useAction, useHere, useMakeIn, useMessages, useNearest, useNewSessionModels, useWatch, useWorkspace,
 } from "@earendil-works/p4/v1/web";
@@ -821,7 +818,7 @@ function DefaultsRow({ level }: { level: string }) {
   const nearest = useNearest(SessionDefaultsKind, level);
   const here = useHere(SessionDefaultsKind, level);
   const found = nearest.kind === "found" ? nearest : undefined;
-  const defaults = useWatch(found && withGranted(found.ref, "defaults")?.defaults);
+  const defaults = useWatch(found && withTicks(found.ref, "read")?.defaults);
   const held = useWorkspace(level);                 // loading | denied | ready { ref }
   const ws = held.kind === "ready" ? held.ref : undefined;
   const makes = useWatch(ws?.makes);
@@ -831,9 +828,9 @@ function DefaultsRow({ level }: { level: string }) {
   if (nearest.kind === "unavailable") return <p>{t("defaults")}: {t("setNearerBySomeoneElse")}</p>;   // rule 1
   if (found === undefined || defaults === undefined) return <p>{t("defaults")}: {t("noDefaults")}</p>;
   const own = here.kind === "found" ? here : undefined;
-  const set = own && withGranted(own.ref, "set");                                         // Edit on the one here
+  const set = own && withTicks(own.ref, "edit");                                          // Edit on the one here
   const override = here.kind === "none" && makes !== undefined && mayMake(makes, SessionDefaultsKind);   // Make here; not while loading
-  const unlink = own && ws && withGranted(ws, "unlinkThing");                             // Link here
+  const unlink = own && ws && withTicks(ws, "link");                                      // Link here
   const write = (next: typeof defaults) =>
     action.run((ctx) =>
       set !== undefined
@@ -862,7 +859,7 @@ function LoginsRow({ coding }: { coding: string }) {
   const ws = held.kind === "ready" ? held.ref : undefined;
   const makes = useWatch(ws?.makes);
   const [adding, setAdding] = useState(false);
-  const mayAdd = (makes !== undefined && mayMake(makes, LoginKind)) || (ws !== undefined && withGranted(ws, "linkThing") !== undefined);
+  const mayAdd = (makes !== undefined && mayMake(makes, LoginKind)) || (ws !== undefined && withTicks(ws, "link") !== undefined);
   return (
     <section>
       <h3>{t("logins")}</h3>
@@ -903,7 +900,7 @@ const managed = useManagedThings(workspace, { from: "above" });   // denied unle
 const above = managed.kind === "ready" ? managed : things;        // a manager sees bare rows too; others what they may use
 
 // after `ws` and chapter 7's `share` state are declared, before the ready check:
-const manageTicks = ws !== undefined && withGranted(ws, "setTick") !== undefined;   // Who may opens on a bare row only so
+const manageTicks = ws !== undefined && withTicks(ws, "manageTicks") !== undefined;   // Who may opens on a bare row only so
 // The open Share modal's row, if it is still listed.
 const shared = above.kind === "ready" ? above.rows.find((row) => row.thing === share) : undefined;
 
@@ -1046,7 +1043,7 @@ Its `messages.ts` holds `active: "Active sessions"` and `more: "More"`.
 2. Coding's `made` seeds Defaults, Base instructions, Coding tools, Subagents and Skills, each by key, then asks for the
    first login. If the server dies after Coding tools, the retry answers the first three as `existing` and goes on.
 3. Anna presses "New project" in Coding: `ProjectMake` hands `{ folder: "~/p3-things", machine }`. The commit makes
-   p3 with Project's default grants. Its `made` seeds p3's Defaults (that folder, This device) and Project rules. Until
+   p3 with Project's default ticks. Its `made` seeds p3's Defaults (that folder, This device) and Project rules. Until
    `made` returns, the rail shows p3 "setting up…".
 
 **Leo opens the coding app.** Anna put Leo into Coding by name (chapter 6), so he is present there. The view's
@@ -1077,8 +1074,8 @@ and its prompt section goes. Every other session keeps the skills.
 
 | API | What it does |
 |---|---|
-| `WorkspaceKind.familyMember(name, { leaf, madeIn, makers, input, defaultGrants, showsPeople, showsThings })` | a kind of workspace ([reference](16-reference.md)) |
-| `Family.server({ made })` for a workspace family member | seeds after the commit, retried until done |
+| `WorkspaceKind.familyMember(name, { leaf, madeIn, makers, input, defaultTicks, showsPeople, showsThings })` | a kind of workspace ([reference](16-reference.md)) |
+| `thingFamilyMemberServer(host, Member, { made })` for a workspace family member | seeds after the commit, retried until done |
 | `makeThing(..., { seed })`, `info.seeds` | retry-safe seeds; seeding, ready (with waiting kinds) or failed |
 | `app: "<viewId>"` on the family member, `info.app` | its app view as data; the workspaces below inherit it |
 | page part `views: [{ view, title, View, route?, shows? }]`, `FamilyMemberViewProps` (`{ workspace, route }`) | a family member's views; an app view names the registry of what it shows |
