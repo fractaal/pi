@@ -2037,3 +2037,98 @@ build. Medians of the rounds (range in brackets). slayer, Node 24.4.1, source la
   files), once per start, after the bases are built, off every request's path (`app.baseWatched`). A scans four more
   files (`node-base.ts`, `base-process.ts`, `fingerprints.ts` and `content-reads.ts`, Chord's own, now in the start
   script's graph).
+
+## Lists over an ordered source (2026-11-30; ERNDL-1317, D231, D232)
+
+A list over a reference's ordered member keeps a window over rows a provider holds in memory: a change reaches it as
+splices clipped to the window, `more` reads the rows behind the end at its call. Measured against a list over a named
+query on the same rows (the SQL list, design §11 "Lists"), and the SQL list against origin/main after the shared code
+moved (`list-ops.ts`, the generic reader, `list-lifecycle.ts`). After review rounds 1-3 (D241, D250, D254): the source
+reads a change's ops once, touching splices as one and no-op ones dropped, and each window walks the splices only as
+far as the sorted rows can still reach it. slayer, Node 24.4.1, source layout, `heavy.sh bench` (bench CPUs 0-7, peak
+1-minute load 14.19, other work on the test CPUs); log `/tmp/rework/ordered/r4/bench.log` (earlier rounds:
+`/tmp/rework/ordered/r3/bench.log`, `r2/bench.log`, `bench.log`, `bench-listheap.log`).
+
+**`test/bench/ordered-list.ts ordered|sql 2000 30`**: 2,000 rows by name, 30 lists (one object each) of a first page of
+50 and two more pages (150 rows loaded), each watched by a listener that takes every frame, on one host (no link: the
+numbers are the list's own work and the frame's delivery to a same-host watch). `ordered`: the rows in an in-memory
+index that tells each change as one splice (its array copy included in the change); `sql`: the same rows in a SQLite
+`:memory:` table read by a named query, each change a write. Medians of 200 rounds after 20; the median of 5 runs
+alternating the modes (min-max over the runs); rounds 3, 2 and 1's medians in brackets.
+
+| | ordered | SQL list |
+| --- | --- | --- |
+| `more` (one page of 50, the call to its resolution) | 22.9 µs (21.4-24.5) [24.0, 22.6, 23.8] | 85.7 µs (84.2-89.6) [83.8, 84.8, 86.6] |
+| a row put in and taken out in front of every window, per affected screen, frame delivered | 1.4 µs (1.3-1.8) [1.3, 1.3, 1.5] | 6.0 µs (5.6-6.5) [5.9, 5.9, 6.0] |
+| a row put in and taken out behind every window, until the host is idle (all 30 lists) | 6.3 µs (6.3-8.3) [6.3, 6.4, 7.7] | 76.1 µs (75.0-80.9) [75.7, 75.2, 76.5] |
+| frames for a change behind every window | 0 | 0 |
+| heap one more list object adds (150 rows loaded) | 24.9 KiB [24.9, 24.9, 24.8] | 106.8 KiB (105.6-106.8) [106.8, 105.6, 106.8] |
+
+x-lists' estimate for this mechanism (`/tmp/rework/lists-q1/report.md` §4.1: about 0.18 ms per affected screen with the
+frame's encode and link delivery, `more` about 0.1 ms) is met by a wide margin on the list's own work. The timed change
+behind every window (one op) copies no row in any window and sends no frame; a change whose rows a run of several ops
+brought adds one slice of those rows at the source, shared by every window, and none when it falls back to whole rows
+(D263). The cost guards in `ordered-list.test.ts`, `ordered-window.test.ts` and `ordered-source.test.ts` count:
+- `chord.ordered.rows_copied` (the windows' copies): 0 for a change behind every window, 30 × 51 for a row in front of
+  30 windows of 50;
+- the source's slices of the new rows: one per run several ops brought, whatever the lists (8 lists, two such runs:
+  two slices), none for one op's rows, none for a change that falls back to whole rows;
+- the op visits: the source reads a change's ops once;
+- the splices a window visits, of a change a real source read, for ten windows: a run of 62 single-row removals behind
+  them, 1 each (620 in round 3); 62 no-op splices, none (620); 62 single-row inserts past the end before a removal, at
+  most 2 each (630);
+- the comparisons: a run of 62 rows put in at the windows' end costs each one comparison.
+
+The time left for a change behind every window is the index's own array copy and each window's one splice. It went
+from 7.7 to 6.4 µs in round 2 (the splices read once at the source instead of in every window); rounds 3 and 4's walk
+and reading (D250, D254) moved nothing beyond the runs' spread: the benchmark's changes are one splice each, which
+reads as before. A list's heap is its window's row array (references to the source's rows, which the provider holds
+once for every list) and its end; the SQL list keeps its window's stored rows, their keys, decoded rows and the read's
+registration.
+
+**`test/bench/list-heap.ts 1000 1|35`** (the SQL list; A = origin/main `2786a5989`, B = this branch, the same file on
+both sides, fixed here to watch a list before reading it: since ERNDL-1242 a list nobody follows has no value; three
+rounds alternating A and B):
+
+| loaded × lists | a message, A | a message, B | heap per list A / B |
+| --- | --- | --- | --- |
+| 1,000 × 1 | 37 µs (37-47) | 42 µs (37-47) | one sample per run: 1,023.5 / 991.9 to 1,030.6 KiB |
+| 1,000 × 35 | 427 µs (427-428) | 429 µs (426-436) | 479.5 / 479.8 KiB |
+
+The SQL list is unchanged against main (round 3: 424 against 435 µs; round 2: 431 against 428; round 1: 428 against
+426; 479.5 against 479.7-479.8 KiB in each). 0.3 KiB more per list at 35 lists, where 30 lists are averaged (the
+window's object that tells its splices' rows apart, `StoredKeys`, made once per window). The one-list heap is one
+sample per run with no warm-up list to subtract, too noisy to compare (990.7 to 1,030.6 KiB over the rounds).
+
+## Messages in a language (2026-11-30; ERNDL-1320, D281, D282, D286)
+
+Script: `test/bench/messages.ts`, run from `packages/chord` with
+`node --conditions=source --experimental-strip-types --expose-gc test/bench/messages.ts` through `heavy.sh bench`
+(Node 24.4.1, Intel Core i9-13900, pinned to CPUs 0-7, peak 1-minute load 4.89). A German language over a host's
+composed catalogs (the plugin's own and a partial override pack); per case 2,000 warm runs, then 7 bursts of 10,000,
+the median µs per run (min-max). A = origin/main `de5344be5` (the same script; it has no `renderMessage`, so those rows
+are skipped), B = rw-1320 `301c05f08` (review round 2).
+
+| case | A | B |
+| --- | --- | --- |
+| `t.render`: a text | 0.098 (0.088-0.252) | 0.088 (0.077-0.181) |
+| `t.render`: a function with `formatTime`, constant options (notes' `written`) | 35.457 (34.917-36.002) | 1.191 (1.110-1.228) |
+| `t.render`: a key the override lacks (the plugin's own catalog) | 0.057 (0.056-0.436) | 0.085 (0.058-0.110) |
+| `renderMessage`: a text | | 0.052 (0.047-0.069) |
+| `renderMessage`: a function with `formatTime`, constant options | | 1.142 (1.141-1.157) |
+| `renderMessage`: a key the override lacks | | 0.065 (0.064-0.077) |
+| `formatTime`, constant options, in the language | 34.928 (34.440-70.783) | 0.969 (0.964-0.995) |
+| `formatTime`, an options literal per call, in the language | 29.580 (29.329-30.412) | 36.323 (35.560-36.761) |
+| `composeTranslations`: 64 plugins in 2 locales and a pack | 97.657 (97.578-99.889) | 100.258 (100.156-100.395) |
+
+- A message whose function formats a time with options costs about 1 µs instead of 35: the formatter is kept per
+  language and options object (a 50-note page's authors: about 60 µs a render instead of 1.8 ms).
+- `renderMessage` is the bound `t.render` over the same declaration: the text and fallback rows of both are
+  sub-microsecond (a few hundredths of a µs apart, their spreads overlapping or not); the formatted rows overlap.
+- Composing the index costs 2.6 µs more for 64 namespaces (about 40 ns each: the declaration kept in a map, read off
+  the entry in the same pass; round 1's rebuilt own catalogs walked a contribution once per namespace).
+- **An options literal per call is about 7 µs slower than before** (36.3 against 29.6 µs): each call makes its
+  formatter as before and also files it in the language's `WeakMap` under a key that dies with the call (an ephemeron
+  entry the collector processes). This is the case the docs tell callers to avoid (declare options once as a
+  constant, 1 µs); a cache by the options' content would compare them by serializing them, which the code rules refuse
+  (accepted, D286).

@@ -13,8 +13,9 @@ designed yet (end of "The code"); until then build-box serves Files and Terminal
 ## What you'll learn
 
 - **Families:** a kind with many implementations, its **family members**: `defineThingFamily`, `familyMemberParts`,
-  `Family.familyMember(...)`, one registry per host (`familyMembers.server`, `.worker`, `.page`), and a family's `one`
-  thing (This device).
+  `Family.familyMember(...)`, its parts per host contributed with `thingFamilyMemberServer`,
+  `thingFamilyMemberHarness` and `thingFamilyMemberPage` into the things layer's shared registries, and a family's
+  `one` thing (This device).
 - **Config per family member:** `config` and `writeConfig` in `implement`, `setConfig` behind the machine's Edit tick;
   `familyMember: undefined` when a family member's plugin is gone.
 - **The machine's ticks and `env`:** Use (people), Work (agents), Edit; the harness part's `env(location, ctx)` and
@@ -80,13 +81,13 @@ table would need a case per kind, and Use ("may run my sessions here") would be 
 meaning two things.
 
 **Example.** The environments plugin declares one kind, the **family** `environments.machine`: its ticks Use, Work and
-Edit, its default grants, its view and its harness part, once. It contributes the **family member**
+Edit, its default ticks, its view and its harness part, once. It contributes the **family member**
 `environments.this-device`, with a `connect` on the server and an `env` on the worker. The ssh plugin, written by
 someone else, contributes `ssh.host` with a server `connect` and a page `Make` step; its worker `env` is still
 undecided (end of "The code"). Nothing else of the family changes, and the Who may table of build-box looks exactly like
 This device's.
 
-**Rule.** Ticks, views, default grants and the harness part exist once, on the family; consumers see only the family.
+**Rule.** Ticks, views, default ticks and the harness part exist once, on the family; consumers see only the family.
 Each family member brings a shared declaration (data: name, version, `makers`, `config` schema, make input) and one
 part per host. Every thing stores its kind and its family member, so the family finds the right code for each thing.
 
@@ -110,7 +111,7 @@ flowchart TB
   end
   ADD -- "draws Make" --> SPG
   SPG -- "make(MachineKind, { familyMember, input })" --> FAM
-  HP == "familyMembers.worker.value.get(name)" ==> TDW
+  HP == "held.familyMemberPart" ==> TDW
   FAM -. "held list: machines with Work" .-> HP
   FAM == "familyMember.connect(thing, ctx)" ==> SSS
   FAM -- "connect" --> TDS
@@ -125,17 +126,31 @@ classDef store fill:#f1f3f6,stroke:#9aa3ad,color:#1d2126;
 classDef later fill:#ffffff,stroke:#9aa3ad,stroke-dasharray:4 3,color:#69707a;
 ```
 
-Four rules come with families:
+Five rules come with families:
 
 - **The server decides what is installed.** A family member is installed when the server's registry has it. Pages and
-  workers follow the server. On a duplicate name the first by plugin name wins and the second is reported. Without a
-  page part a family member gets a generic look; without a worker part it gives the agent nothing.
+  workers follow the server. One plugin serves a member name, as one serves a kind: a second plugin serving `ssh.host`
+  while another does fails to load. Without a page part a family member gets a generic look; without a worker part it
+  gives the agent nothing.
+- **A family member is its name, version and config schema.** A plugin that takes over `ssh.host` at version 2 (the
+  first one uninstalled) with the same config schema serves the same member: its code serves the things. With another
+  config schema it is another member, and a thing made under one is unavailable while the other is installed: its
+  config is never handed to code that reads it otherwise. So a member's config schema changes only with its version: changed in place, every
+  existing thing of it turns unavailable, writes included, until code with the old schema is back. Its make input
+  may change in place.
 - **Config belongs to the thing.** Each family member has its own config schema (This device: nothing; an SSH host: its
-  address). The things layer stores a thing's config with it, under its family member's name and version. The family
-  shows it under its people tick for it (a machine's Edit). No secret ever goes into config, state or input: SSH keys
-  stay the server's, logins use the vault (p4's sealed store for secrets, [chapter 10](10-logins-and-secrets.md)).
-- **A removed family member's things stay,** shown unavailable, with their rows and config. Nothing runs for them and
-  no Make offers the family member. Reinstalling the plugin restores them.
+  address). The things layer stores a thing's config with it, under its family member's name and the declaration it was
+  written under (version and config schema); a member's make input (an `obj(...)`) brings the first one in its field
+  `config` (else it starts as `{}`), checked against the member's schema before anything is made. The family shows it
+  under its people tick for it (a machine's Edit). When a member's config changes meaning in a later version, the member
+  declares `migrate(old, from)`, and older configs read through it; a config the installed code can't read (written by a
+  newer version, a downgrade, or by another declaration of its version) makes the thing unavailable until code that
+  reads it is back, and is reported. No secret ever goes into config, state or input: SSH keys stay the server's, logins
+  use the vault (p4's sealed store for secrets, [chapter 10](10-logins-and-secrets.md)).
+- **A removed family member's things stay,** shown unavailable, with their rows and config. None of its code runs for
+  them and no Make offers the family member; a deleted one's cleanup waits for it (for code that reads the thing's
+  config: its declaration, or a newer version). A family's `one` thing waits for its member the same way. Reinstalling
+  the plugin restores them.
 - **A family member that needs ticks of its own is its own kind.** Family members differ in code and config, never in
   ticks.
 
@@ -207,7 +222,7 @@ export const MachineKind = defineThingFamily("environments.machine", {
     work: { label: messages.message("tickWork"), for: "agents" },   // gives no member: the agents run commands there
     edit: { label: messages.message("tickEdit"), for: "people", gives: ["config", "setConfig"] },
   },
-  defaultGrants: { everyone: ["use"], agents: ["work"] },
+  defaultTicks: { everyone: ["use"], agents: ["work"] },
   one: { familyMember: "environments.this-device", name: "This device", input: {} },
   familyMembers: familyMemberParts<{ server: MachineServer; worker: MachineWorker; page: MachinePage }>(),
 });
@@ -222,10 +237,13 @@ export const ThisDevice = MachineKind.familyMember("environments.this-device", {
 ```
 
 What is new over `defineThing`:
-- **`familyMembers: familyMemberParts<{ server; worker; page }>()`** makes one registry per host,
-  `MachineKind.familyMembers.server`, `.worker` and `.page`, each typed by that host's part.
-- **`MachineKind.familyMember(name, {...})`** is a family member's shared declaration. Its helpers `server(part)`,
-  `worker(part)` and `page(part)` turn each host's part into that registry's entry; no part casts.
+- **`familyMembers: familyMemberParts<{ server; worker; page }>()`** gives the types of what a family member supplies on
+  each host; the parts go into the three registries the things plugin serves (`things.family-members.server`,
+  `.worker`, `.page`), shared by every family (decision 171).
+- **`MachineKind.familyMember(name, {...})`** is a family member's shared declaration, data only. A host's helper takes
+  the member and its part there, as `thingServer`, `thingHarness` and `thingPage` take a kind:
+  `thingFamilyMemberServer(host, Member, part)`, `thingFamilyMemberHarness(self, Member, part)`,
+  `thingFamilyMemberPage(self, Member, part)`, each typed by that host's part; no part casts.
 - **`config: unknown()` on the family.** Each family member brings its own schema; the family stores and shows it, and
   the family member's schema checks it when it is written.
 - **Use (for people) and Work (for agents) give no member;** the family reads them with `granted.has`. Machines are
@@ -238,33 +256,44 @@ What is new over `defineThing`:
 // environments/server.ts: the machine family's object for one caller, and This device's server part.
 
 import { constant, defineFacet, Translations } from "@earendil-works/p4/v1";
-import { thingServer } from "@earendil-works/p4/v1/server";
+import { thingFamilyMemberServer, thingServer } from "@earendil-works/p4/v1/server";
 import { MachineKind, ThisDevice } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { localHost } from "./this-device.ts";
 
 export default defineFacet((host, self) => {
   thingServer(host, MachineKind, {
-    // `familyMember`: the thing's family member's server part, undefined while its plugin is not installed.
-    // `config`: the stored config; `writeConfig` checks a new one against the family member's schema and stores it.
-    implement: ({ familyMember, config, writeConfig }) => ({
-      status: constant(familyMember === undefined ? "unavailable" : "ready"),
-      config: () => config,                                   // Edit's: a builder
-      setConfig: ({ config: next }, ctx) => writeConfig(next, ctx),
+    // `familyMember`: the thing's family member's server part bound to it, undefined while its plugin is not installed.
+    // `config`: the stored config, opened when read (so read it in the builder); `writeConfig` checks a new one against
+    // the family member's schema and stores it.
+    implement: (args) => ({
+      status: constant(args.familyMember === undefined ? "unavailable" : "ready"),
+      config: () => args.config,                              // Edit's: a builder, so only Edit holders open the read
+      setConfig: ({ config }, ctx) => args.writeConfig(config, ctx),
     }),
   });
-  self.contribute(MachineKind.familyMembers.server, [
-    ThisDevice.server({ connect: (_config, thing, ctx) => localHost(thing, ctx) }),
-  ]);
+  thingFamilyMemberServer(host, ThisDevice, { connect: (_config, thing, ctx) => localHost(thing, ctx) });
   self.contribute(Translations, messages.translations);
 });
 ```
 
-- **`server(part)` gets the stored config as first argument.** The family calls `connect(thing, ctx)`; the helper reads
-  the thing's config, typed by the family member's schema, and hands it on. This device's config is `{}`.
+- **The server part gets the stored config as first argument.** The family calls `connect(thing, ctx)`; the binding
+  reads the thing's config with that `ctx`, typed by the family member's schema, and hands it on (to the part's
+  function of that name: an object's own, a class's method, or what a getter answers). This device's config
+  is `{}`. A family's server functions therefore answer a promise and take a context last; `defineThingFamily` refuses
+  another shape.
+- **`config` is opened when read.** Read it inside the builder (`args.config`), never by destructuring it in the
+  parameter list, a rest pattern (`({ familyMember, ...rest })`) included: that copies every field, `config` too, so
+  it opens the read. Taking `args` whole, a Work-only agent's object never builds `config` and opens no read of it.
+- **`writeConfig` is checked where it is stored.** The store checks the write in its own transaction against the
+  family member installed then: refused while it isn't installed, or while it can't read the thing's config (a newer
+  version's, or another declaration's: never overwritten), and refused when the member's schema says no.
 - **`localHost`** is the plugin's own code (Node here, Pi's data folder hidden), not p4 API. The `MachineHosts`
   registry, through which Files and Terminals reach a machine, is fed by the family members' `connect`.
-- **A facet contributes once per registry:** an array of every family member it brings.
+- **The helpers take the host where they serve:** `thingFamilyMemberServer(host, ...)` serves an object of its own per
+  member, as `thingServer` does per kind, so one plugin serves a member name; the worker and page helpers collect, so
+  a facet may call them for several members, families and hosts and each shared registry gets one contribution of the
+  facet, an array of every family member it brings.
 
 ### `environments/worker.ts`: `env`, and where tools run
 
@@ -284,6 +313,7 @@ import {
   type HeldThing,
   NodeExecutionEnv,
   type PromptSection,
+  thingFamilyMemberHarness,
   thingHarness,
 } from "@earendil-works/p4/v1/worker";
 import { MachineKind, ThisDevice } from "./contract.ts";
@@ -292,9 +322,7 @@ import { MachineKind, ThisDevice } from "./contract.ts";
 type Machine = HeldThing<typeof MachineKind>;
 
 export default defineFacet((_host, self) => {
-  self.contribute(MachineKind.familyMembers.worker, [
-    ThisDevice.worker({ env: async (_thing, location) => new NodeExecutionEnv({ cwd: location.folder }) }),
-  ]);
+  thingFamilyMemberHarness(self, ThisDevice, { env: async (_thing, location) => new NodeExecutionEnv({ cwd: location.folder }) });
   thingHarness(self, MachineKind, (things, session) => {
     if (things.length === 0) return {};
     const working = (machine: string) =>
@@ -304,7 +332,7 @@ export default defineFacet((_host, self) => {
       env: async (location, ctx) => {
         const held = working(location.machine);
         if (held === undefined) return undefined;                        // no Work there: no environment
-        return MachineKind.familyMembers.worker.value.get(held.familyMember)?.env(held.thing, location, ctx);
+        return held.familyMemberPart?.env(held.thing, location, ctx);         // its family member's worker part
       },
     };
   });
@@ -341,7 +369,7 @@ function whereSection(session: HarnessSession, working: (machine: string) => Mac
 // plugin's heading in the add dialog.
 
 import { defineFacet, Translations } from "@earendil-works/p4/v1";
-import { BuildIcon, ComputerIcon, pluginTitle, thingPage } from "@earendil-works/p4/v1/web";
+import { BuildIcon, ComputerIcon, pluginTitle, thingFamilyMemberPage, thingPage } from "@earendil-works/p4/v1/web";
 import { MachineKind, ThisDevice } from "./contract.ts";
 import { MachineView } from "./machine-view.tsx";
 import { messages } from "./messages.ts";
@@ -353,7 +381,7 @@ export default defineFacet((_host, self) => {
     Icon: BuildIcon,
     views: [{ view: "environments.machine", title: messages.message("view"), area: "main", View: MachineView }],
   });
-  self.contribute(MachineKind.familyMembers.page, [ThisDevice.page({ title: messages.message("thisDevice"), Icon: ComputerIcon })]);
+  thingFamilyMemberPage(self, ThisDevice, { title: messages.message("thisDevice"), Icon: ComputerIcon });
   self.contribute(Translations, messages.translations);
 });
 ```
@@ -382,7 +410,7 @@ export const SshHost = MachineKind.familyMember("ssh.host", {
   version: 1,
   makers: "people",
   config: SshAddress,
-  input: obj({ config: SshAddress }),        // the things layer stores `config` as the first config
+  input: obj({ config: SshAddress }),        // reserved: the things layer stores `config` as the first config
 });
 ```
 
@@ -391,25 +419,24 @@ export const SshHost = MachineKind.familyMember("ssh.host", {
 // when someone makes one.
 
 import { defineFacet, invalid, MachineKind, Translations } from "@earendil-works/p4/v1";
+import { thingFamilyMemberServer } from "@earendil-works/p4/v1/server";
 import { probe, sshHost } from "./connection.ts";
 import { SshHost } from "./contract.ts";
 import { messages } from "./messages.ts";
 
-export default defineFacet((_host, self) => {
-  self.contribute(MachineKind.familyMembers.server, [
-    SshHost.server({
-      connect: (config, _thing, ctx) => sshHost(config, ctx),
-      // Before the commit that makes the machine: a throw makes nothing.
-      making: async ({ input }, ctx) => {
-        const reached = await probe(input.config, ctx);
-        if (reached.kind === "failed") {
-          throw invalid("args", `ssh: ${input.config.host} is not reachable: ${reached.error}`, {
-            message: messages.message("unreachable"),
-          });
-        }
-      },
-    }),
-  ]);
+export default defineFacet((host, self) => {
+  thingFamilyMemberServer(host, SshHost, {
+    connect: (config, _thing, ctx) => sshHost(config, ctx),
+    // Before the commit that makes the machine: a throw makes nothing.
+    making: async ({ input }, ctx) => {
+      const reached = await probe(input.config, ctx);
+      if (reached.kind === "failed") {
+        throw invalid("args", `ssh: ${input.config.host} is not reachable: ${reached.error}`, {
+          message: messages.message("unreachable"),
+        });
+      }
+    },
+  });
   self.contribute(Translations, messages.translations);
 });
 ```
@@ -423,12 +450,12 @@ export default defineFacet((_host, self) => {
 
 import { useState } from "react";
 import { defineFacet, MachineKind, type Static, Translations } from "@earendil-works/p4/v1";
-import { CloudIcon, type MakeProps, useMessages } from "@earendil-works/p4/v1/web";
+import { CloudIcon, type MakeProps, thingFamilyMemberPage, useMessages } from "@earendil-works/p4/v1/web";
 import { SshAddress, SshHost } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 export default defineFacet((_host, self) => {
-  self.contribute(MachineKind.familyMembers.page, [SshHost.page({ title: messages.message("sshHost"), Icon: CloudIcon, Make: SshMake })]);
+  thingFamilyMemberPage(self, SshHost, { title: messages.message("sshHost"), Icon: CloudIcon, Make: SshMake });
   self.contribute(Translations, messages.translations);
 });
 
@@ -560,7 +587,7 @@ sequenceDiagram
    The server checks Make for that pair and the input against `SshAddress`, then runs the family's `making` (none)
    and `SshHost`'s, which probes the host.
 4. One commit makes the thing (kind `environments.machine`, family member `ssh.host`) with its config, links it in
-   Pi, writes the family's default grants (Everyone's Use, the Agents' Work) and Anna's maker rows (Use, Edit).
+   Pi, writes the family's default ticks (Everyone's Use, the Agents' Work) and Anna's maker rows (Use, Edit).
 5. Leo's location picker in p3 (below Coding, below Pi) now lists build-box as usable, with "agents have Work". Gran sees
    build-box too, but its view has no address form: Edit isn't hers, so `config` and `setConfig` are absent from her
    reference.
@@ -570,24 +597,26 @@ sequenceDiagram
    on the server.
 
 **And when the owner uninstalls the ssh plugin:** the server's registry no longer has `ssh.host`. build-box stays, with
-its rows and config. Its `implement` gets `familyMember: undefined`, so `status` reads `unavailable`; the harness part's
-`working` skips it, so no environment and no "Tools run on build-box" line. Lists show it with `available: false`.
-Reinstalling the plugin brings it back as it was.
+its rows and config. Each holder of build-box is admitted again, once: its `implement` gets `familyMember: undefined`, so
+`status` reads `unavailable`; the harness part's `working` skips it, so no environment and no "Tools run on build-box"
+line. Holders of This device are not touched. Lists show it with `available: false`. If Anna deletes build-box
+meanwhile, its cleanup (`ssh.host`'s `deleted`, then the family's) waits until the plugin is back. Reinstalling the
+plugin brings it back as it was, its holders admitted once more with the part.
 
 ## Recap
 
 | API | What it does |
 |---|---|
 | `defineThingFamily(name, {...})` | declares a family: a kind whose family members come from plugins ([reference](16-reference.md)) |
-| `familyMemberParts<{ server; worker; page }>()` | one registry per host, typed by that host's part |
-| `Family.familyMember(name, { version, makers, config, input })` | a family member's shared declaration, with `server()`, `worker()`, `page()` helpers |
-| `Family.familyMembers.server` / `.worker` / `.page` | the per-host registries; a facet contributes one array; `.value.get(name)` finds a family member |
-| `implement`'s `familyMember`, `config`, `writeConfig` | a thing's family member part (`undefined` when uninstalled), its stored config, the checked write |
+| `familyMemberParts<{ server; worker; page }>()` | the types of what a family member supplies on each host |
+| `Family.familyMember(name, { version, makers, config, input, migrate? })` | a family member's shared declaration, data only; `input`'s `config` field is the first config |
+| `thingFamilyMemberServer(host, Member, part)`, `thingFamilyMemberHarness(...)`, `thingFamilyMemberPage(...)` | contributes a family member's part on its host, into the shared registries `things.family-members.<host>`; server code reads a family's members through `familyMembersOf`, a worker part reaches its own member as `HeldThing.familyMemberPart` |
+| `implement`'s `familyMember`, `config`, `writeConfig` | a thing's family member part bound to it (`undefined` when uninstalled), its stored config (opened when read), the checked write |
 | `one: { familyMember, name, input }`, `OneThing { kind }` | the family's single thing (This device), made in Pi; found from server code |
 | `env(location, ctx)` | a harness part's execution environment at a location (the machine family) |
 | `session.location(conversation, ctx)` | where a conversation works |
 | `useMachines(workspace)` | the machines a person may use there: `{ machine, name, usable, agentsWork }` |
-| `useFamilyMembers(Kind)`, `familyMembersOf(self, Kind)` | the installed family members: `{ familyMember, title, Icon, installed }` |
+| `useFamilyMembers(Kind)`, `familyMembersOf(self, Kind)` | a family's members: on the page `{ familyMember, plugin, installed, version, makers, defaultTicks?, title?, Icon?, Make? }`; on the server the installed ones: `installed`, live rows to follow (`self.on(members.installed, ...)`), and `get(name)`, `get(Member)` (only a member of the token's declaration) and `all()`, rows `{ familyMember, plugin, version, fingerprint, makers, defaultTicks?, part(thing) }` read at each call |
 | `makeTick(Kind, FamilyMember)` | Make for one family member (`@make:<kind>/<familyMember>`) |
 
 Next: [10 · Logins and secrets](10-logins-and-secrets.md), where Anna signs in to OpenAI and the agent asks for a

@@ -226,7 +226,7 @@ export const SessionWorkspace = WorkspaceKind.familyMember("sessions.session", {
   input: obj({ shared: opt(bool()), model: opt(ModelChoiceOrNull), location: opt(union([Location, nul()])), opensWith: opt(ViewOrNull) }),
   // What `making` resolves; the pending make stores it and `made` gets it.
   resolved: obj({ shared: bool(), model: ModelChoiceOrNull, location: StartLocation, opensWith: ViewOrNull }),
-  defaultGrants: { agents: [MAKE_ANY] },             // capped by each kind's makers: the content kinds
+  defaultTicks: { agents: [MAKE_ANY] },             // capped by each kind's makers: the content kinds
 });
 ```
 
@@ -256,7 +256,7 @@ export const AgentKind = defineThing("harness.agent", {
     steer: { label: m("tickModelLocation"), for: "all", gives: ["setModel", "moveLocation"] },
     archive: { label: m("tickArchive"), for: "people", gives: ["setArchived"] },
   },
-  defaultGrants: { everyone: ["read", "send"], agents: ["steer"], guests: ["read"] },
+  defaultTicks: { everyone: ["read", "send"], agents: ["steer"], guests: ["read"] },
 });
 ```
 
@@ -266,6 +266,12 @@ export const AgentKind = defineThing("harness.agent", {
   chose. `agents` is what the worker last reported. A report never writes a setting; the worker follows the settings.
 - **`settings` per conversation:** with `conversation`, `setModel` and `moveLocation` change that conversation (it wins
   over the session's default; `null` location undoes a move); without, the default for new top-level conversations.
+- **How the worker follows them:** it makes each conversation's agent in Durable match the settings as they change,
+  with Durable's `configure`, which applies from the conversation's next request, also in a run under way. A new
+  top-level conversation starts with the default as it is then, so a changed default reaches the conversations made
+  after it, never one that has a model. A model is written once the session's logins offer it; until then the
+  conversation keeps the one it has. Nothing is resolved at a send; a send waits until the worker has applied the
+  current settings.
 
 ### `sessions/server.ts`: resolving the input, seeding A
 
@@ -274,7 +280,7 @@ The sessions plugin's server part, in shape (the resolving follows the tables ab
 ```ts
 // excerpt: sessions/server.ts
 // the session family member's server part, in shape
-SessionWorkspace.server({
+thingFamilyMemberServer(host, SessionWorkspace, {
   making: async ({ workspace, parent, input, by }, ctx) => {
     const resolved = await resolveStart(parent, input, by, ctx);          // nearest defaults as the server, start table
     await (await ctx.get(SessionsStore, {})).insert({ session: workspace, ...resolved }, ctx);   // S's row and folder
@@ -313,7 +319,7 @@ explains reading the nearest thing of a kind). The location picker is chapter 9'
 // input, so the server fills them from the nearest session defaults.
 
 import { type ReactNode, useState } from "react";
-import { type Location, type ModelChoice, SessionDefaultsKind, SessionWorkspace, WorkspaceKind, withGranted } from "@earendil-works/p4/v1";
+import { type Location, type ModelChoice, SessionDefaultsKind, SessionWorkspace, WorkspaceKind, withTicks } from "@earendil-works/p4/v1";
 import {
   ModelPicker, useAction, useMakeIn, useMessages, useNearest, useNewSessionModels, useWatch,
 } from "@earendil-works/p4/v1/web";
@@ -329,7 +335,7 @@ export function NewSessionForm({ project, onMade }: { project: string; onMade: (
   const models = useNewSessionModels(project);
   const nearest = useNearest(SessionDefaultsKind, project);
   // The defaults the server will use, when the person may read them; undefined while loading or unreadable.
-  const defaults = useWatch(nearest.kind === "found" ? withGranted(nearest.ref, "defaults")?.defaults : undefined);
+  const defaults = useWatch(nearest.kind === "found" ? withTicks(nearest.ref, "read")?.defaults : undefined);
   const makeIn = useMakeIn();
   const action = useAction();
   const [draft, setDraft] = useState<Draft>({});
@@ -405,7 +411,7 @@ fixed, so it is "the one here") and reads what was chosen, not what last ran. Ea
 // The model and location chips show what was chosen for the main conversation, else the session's default.
 
 import { useState } from "react";
-import { AgentKind, type Location, MAIN_CONVERSATION, withGranted } from "@earendil-works/p4/v1";
+import { AgentKind, type Location, MAIN_CONVERSATION, withTicks } from "@earendil-works/p4/v1";
 import {
   ModelPicker, SettingsButton, useAction, useHere, useMessages, useSessionModels, useWatch,
 } from "@earendil-works/p4/v1/web";
@@ -426,8 +432,8 @@ export function SessionHeader({ session }: { session: string }) {
   const main = settings?.find((chosen) => chosen.conversation === MAIN_CONVERSATION);
   const model = main?.model !== undefined ? main.model : sessionModel;
   const location = main?.location !== undefined ? main.location : sessionLocation;
-  const steer = agent && withGranted(agent.ref, "setModel", "moveLocation");   // absent without Model & location
-  const archive = agent && withGranted(agent.ref, "setArchived");              // absent without Archive
+  const steer = agent && withTicks(agent.ref, "steer");                       // absent without Model & location
+  const archive = agent && withTicks(agent.ref, "archive");                   // absent without Archive
   return (
     <>
       <header>
@@ -491,7 +497,7 @@ The agent moves itself the same way, through A. Add this tool to the machine par
 ```ts
 // excerpt: environments/worker.ts
 // merge these names into its imports
-import { AgentKind, conversationKey, forbidden, invalid, obj, str, withGranted } from "@earendil-works/p4/v1";
+import { AgentKind, conversationKey, forbidden, invalid, obj, str, withTicks } from "@earendil-works/p4/v1";
 import { defineTool } from "@earendil-works/p4/v1/worker";
 
 // in the part's answer:
@@ -510,7 +516,7 @@ function locationMove(things: readonly Machine[], session: HarnessSession) {
     execute: async ({ machine, folder }, api, ctx) => {
       const id = machineNamed(things, machine);
       const agent = session.things(AgentKind).at(-1);                     // the session's own agent thing
-      const steer = agent === undefined ? undefined : withGranted(agent.ref, "moveLocation");
+      const steer = agent === undefined ? undefined : withTicks(agent.ref, "steer");
       if (steer === undefined) throw forbidden("location_move: you may not move this conversation");
       // The server checks Work on the machine and the full path, with the message the agent reads.
       await steer.moveLocation({ conversation: conversationKey(api.conversationId), location: { machine: id, folder } }, ctx);
