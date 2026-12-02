@@ -1,0 +1,346 @@
+// Tests of a cached table (ERNDL-1354, design §10 "Cached tables"): it loads every row in key order a page at a time
+// in one turn of the commit queue; reads are synchronous and exact; row keys of several columns are short texts of
+// interned numbers, a changed row's key of one column its interned value (ERNDL-1382); an ended cache's reads throw;
+// `map` (ERNDL-1380) loads every row through it once, refuses a record that does not keep the key's, an index's or an
+// intern field's value, interns the listed columns and holds less than the row; the change feed tells each adopted
+// commit once, inside its publication, with its rows before and after; and distinct ids written and deleted leave no
+// interned value, entry or heap behind.
+
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { BACKGROUND_CONTEXT as context } from "../../src/context/index.ts";
+import { byEq, int, opt, str } from "../../src/contracts/index.ts";
+import { ChordError } from "../../src/data/index.ts";
+import { type CachedRowOf, TableCache } from "../../src/store/cache.ts";
+import { CommitFeed } from "../../src/store/cache-commit.ts";
+import type { CachedRow } from "../../src/store/cache-index.ts";
+import { CacheRefresh } from "../../src/store/cache-step.ts";
+import { eq } from "../../src/store/expression.ts";
+import { Interner } from "../../src/store/interner.ts";
+import type { StagedWrite } from "../../src/store/step.ts";
+import { defineTable } from "../../src/store/table.ts";
+import { TableChanges } from "../../src/store/table-changes.ts";
+import { holdNextCommit, metered, settledHeap, tableIn } from "../support.ts";
+import {
+	cacheWorld,
+	commit,
+	expectExact,
+	heapPerRow,
+	type LinkRefs,
+	Links,
+	link,
+	MAPPED,
+	SPEC,
+	unreported,
+} from "./cache-world.ts";
+
+/**
+ * How long loading 2,500 rows may take, checked against SQL and a fresh load: 2.5 s alone, more than vitest's 5 s
+ * default under the load of a full gates run (ERNDL-1380's); a bound against a hang, not a measurement.
+ */
+const LOADED = { timeout: 30_000 };
+
+describe("load", () => {
+	it("reads every row in key order, a page of 1,000 at a time", LOADED, async () => {
+		const rows = Array.from({ length: 2500 }, (_, at) => link(`w${at % 7}`, `t${at}`, `pi/${at % 5}/`, at));
+		const world = await cacheWorld(rows);
+		const { context: counting, counts } = await metered();
+		const again = new TableCache(Links, world.handle.sql.table, SPEC, new Interner(), new CommitFeed(), "app.store");
+		const statements = world.store.read.bind(world.store);
+		let reads = 0;
+		world.store.read = (read, ctx) => {
+			reads++;
+			return statements(read, ctx);
+		};
+		await again.load(world.store, unreported, counting);
+		expect(reads).toBe(3);
+		expect(again.size).toBe(2500);
+		expect(counts()["chord.cache.loaded"]).toBe(2500);
+		await expectExact({ ...world, cache: again });
+	});
+
+	it("loads in a turn of the commit queue: a commit queued before it is in it, none lands between", async () => {
+		const world = await cacheWorld();
+		const held = holdNextCommit(world.store);
+		const queued = commit(world, { write: (tx) => tx.put(link("w", "a", "p/")) });
+		await held.entered;
+		const again = new TableCache(Links, world.handle.sql.table, SPEC, new Interner(), new CommitFeed(), "app.store");
+		const loading = again.load(world.store, unreported, context);
+		held.release();
+		await Promise.all([queued, loading]);
+		expect(again.size).toBe(1);
+		await commit(world, { write: (tx) => tx.put(link("w", "b", "p/")) });
+		expect(again.size).toBe(2);
+	});
+});
+
+describe("types", () => {
+	it("a row holds the cached columns: by default every one but json(...) ones, typed as table reads type them", () => {
+		type C = NonNullable<(typeof Links)["~columns"]>;
+		expectTypeOf<CachedRowOf<C, Record<string, never>>>().toEqualTypeOf<{
+			workspace: string;
+			thing: string;
+			path: string;
+			sort: number;
+			shown: boolean;
+			note?: string;
+		}>();
+		expectTypeOf<CachedRowOf<C, { columns: readonly ["workspace", "thing", "meta"] }>>().toEqualTypeOf<{
+			workspace: string;
+			thing: string;
+			meta?: { n: number };
+		}>();
+	});
+});
+
+describe("reads", () => {
+	it("are synchronous and exact; a key of several columns is a short text of interned numbers", async () => {
+		const world = await cacheWorld([link("w1", "a", "p/a/"), link("w2", "b", "p/b/")]);
+		const row = world.cache.get({ workspace: "w2", thing: "b" })!;
+		expect(row).toEqual({ workspace: "w2", thing: "b", path: "p/b/", sort: 0, shown: true });
+		expect(world.cache.keyOfRow(row)).toMatch(/^[0-9a-z]+\.[0-9a-z]+$/);
+		expect(world.cache.get({ workspace: "w9", thing: "b" })).toBeUndefined();
+		expect(() => world.cache.index("nope")).toThrow('no index "nope"');
+		expect(() => world.cache.ordered("nope")).toThrow('no ordered index "nope"');
+	});
+
+	it("a change's row key of one column is its row's interned value; a deletion's the key it was read back by", () => {
+		const Single = defineTable("single", { version: 1, columns: { id: str(), v: int() }, key: ["id"] });
+		const cache = new TableCache(Single, "single", {}, new Interner(), new CommitFeed(), "app.store");
+		const made = vi.spyOn(cache, "keyOfRow");
+		// Two equal texts, built apart: the read-back's key and the row read back hold different strings.
+		const row = { id: ["c", "anonical"].join(""), v: 1 };
+		const known = cache.keyOfParams([["canon", "ical"].join("")]);
+		cache.intern(row);
+		// The rows map keeps the row's interned string, not a second copy from the key's stored values.
+		expect(cache.keyOfChange(known, row)).toBe(row.id);
+		expect(made).toHaveBeenCalledExactlyOnceWith(row);
+		expect(cache.keyOfChange(known, undefined)).toBe(known);
+		expect(made).toHaveBeenCalledTimes(1);
+	});
+
+	it("an ended cache's reads throw its object's error and its store keeps it current no more", async () => {
+		const world = await cacheWorld([link("w", "a", "p/")]);
+		const ended = new ChordError({ code: "released", reason: "ended", message: "app.store ended" });
+		const { cache, store, handle } = world;
+		cache.end(store, ended);
+		expect(() => cache.get({ workspace: "w", thing: "a" })).toThrow(ended);
+		expect(() => cache.index("here").get("w")).toThrow(ended);
+		expect(() => cache.ordered("sorted").rows("w")).toThrow(ended);
+		expect(store.caches.get(handle.sql.table)).toBeUndefined();
+	});
+});
+
+describe("map", () => {
+	it("loads every row through map once: the cache holds the owner's records", async () => {
+		const rows = Array.from({ length: 1500 }, (_, at) => link("w", `t${at}`, "pi/a/", at));
+		const world = await cacheWorld(rows);
+		let calls = 0;
+		const again = new TableCache(
+			Links,
+			world.handle.sql.table,
+			{
+				...MAPPED,
+				map: (row) => {
+					calls++;
+					return MAPPED.map!(row);
+				},
+			},
+			new Interner(),
+			new CommitFeed(),
+			"app.store",
+		);
+		await again.load(world.store, unreported, context);
+		expect(calls).toBe(1500);
+		expect(again.get({ workspace: "w", thing: "t7" })).toEqual({
+			workspace: "w",
+			thing: "t7",
+			path: "pi/a/",
+			sort: 7,
+			shown: true,
+			depth: 2,
+		});
+	});
+
+	it("a record that does not keep the key's, an index's or an intern field's value fails the load, naming it", async () => {
+		const world = await cacheWorld([{ ...link("w", "a", "pi/a/"), note: "Note" }]);
+		for (const [map, field] of [
+			[({ workspace, path }: CachedRow) => ({ workspace, path }), "thing"],
+			[(row: CachedRow) => ({ ...row, sort: 1 }), "sort"],
+			[(row: CachedRow) => ({ ...row, shown: "yes" }), "shown"],
+			[({ note, ...row }: CachedRow) => ({ ...row, text: note }), "note"],
+			[(row: CachedRow) => ({ ...row, note: (row.note as string).toLowerCase() }), "note"],
+		] as const) {
+			const spec = { ...SPEC, map, intern: ["note"] };
+			const cache = new TableCache(
+				Links,
+				world.handle.sql.table,
+				spec,
+				new Interner(),
+				new CommitFeed(),
+				"app.store",
+			);
+			await expect(cache.load(world.store, unreported, context)).rejects.toThrow(`in "${field}", the row`);
+		}
+		// A record whose fields cannot be written: Chord interns them in place.
+		const frozen = { ...SPEC, map: (row: CachedRow) => Object.freeze({ ...row }) };
+		const cache = new TableCache(
+			Links,
+			world.handle.sql.table,
+			frozen,
+			new Interner(),
+			new CommitFeed(),
+			"app.store",
+		);
+		await expect(cache.load(world.store, unreported, context)).rejects.toThrow(
+			'map\'s record does not let its field "workspace" be written',
+		);
+		expect(cache.interned).toBe(0);
+	});
+
+	it("an absent opt column named like an Object.prototype member is absent: nothing interned, nothing filed", async () => {
+		const Vehicles = defineTable("vehicles", {
+			version: 1,
+			columns: { id: str(), constructor: opt(str()) },
+			key: ["id"],
+		});
+		const world = await cacheWorld();
+		const handle = await tableIn(world.store, Vehicles);
+		const { sql } = handle;
+		const write = async (put: (changes: TableChanges) => void) => {
+			const staged: StagedWrite[] = [];
+			const changes = new TableChanges(handle, staged);
+			put(changes);
+			// A refresh with no cache of the table reads nothing back.
+			const refresh = new CacheRefresh([changes], context);
+			staged.push(refresh.write);
+			await world.store.commit(staged, { admit: () => true, adopt: () => refresh.adopt() }, context);
+		};
+		const vehicles = (changes: TableChanges) => {
+			changes.put({ id: "a" });
+			changes.put({ id: "b", constructor: "Ford" });
+		};
+		await write(vehicles);
+		const spec = { intern: ["constructor"], indexes: { byMaker: byEq("id", { where: { constructor: "Ford" } }) } };
+		for (const each of [spec, { ...spec, map: (row: CachedRow) => ({ ...row }) }]) {
+			const cache = new TableCache(Vehicles, sql.table, each, new Interner(), new CommitFeed(), "app.store");
+			await cache.load(world.store, unreported, context);
+			// a, b and Ford: no inherited function interned for a's absent value, and a filed nowhere.
+			expect(cache.interned).toBe(3);
+			expect(Object.hasOwn(cache.get({ id: "a" })!, "constructor")).toBe(false);
+			expect([cache.index("byMaker").get("a").size, cache.index("byMaker").get("b").size]).toEqual([0, 1]);
+			// Its deletion lets go of what it holds: its id, and nothing for its absent value.
+			await write((changes) => changes.delete({ id: "a" }));
+			expect([cache.size, cache.interned]).toEqual([1, 2]);
+			await write(vehicles);
+			cache.end(world.store, new ChordError({ code: "released", reason: "ended", message: "measured" }));
+		}
+	});
+
+	it("interns the listed text columns: one string per distinct value, however many rows hold it", async () => {
+		// The last row has no note: an absent `opt(...)` value is interned as nothing.
+		const rows = Array.from({ length: 101 }, (_, at) => ({
+			...link("w", `t${at}`, "p/"),
+			...(at < 100 ? { note: `note ${at % 2}` } : {}),
+		}));
+		const plain = await cacheWorld(rows, { ...SPEC, intern: ["note"] });
+		const mapped = await cacheWorld(rows, {
+			...MAPPED,
+			map: (row) => ({ ...MAPPED.map!(row), note: row.note }),
+			intern: ["note"],
+		});
+		for (const { cache } of [plain, mapped]) {
+			// w, the 101 things, p/ and the two notes.
+			expect(cache.interned).toBe(105);
+		}
+		await commit(plain, { write: (tx) => tx.deleteWhere((row: LinkRefs) => eq(row.workspace, "w")) });
+		expect(plain.cache.interned).toBe(0);
+	});
+
+	it("a record holds what map keeps: less memory than the row", async () => {
+		const rows = Array.from({ length: 20_000 }, (_, at) => ({
+			...link("w", `t${at}`, `pi/${crypto.randomUUID()}/`, at),
+			note: crypto.randomUUID(),
+		}));
+		const world = await cacheWorld(rows, {});
+		const whole = await heapPerRow(world, {});
+		const kept = await heapPerRow(world, { map: ({ workspace, thing }) => ({ workspace, thing }) });
+		// A bound, not a measurement (`test/bench/cache.ts` measures through heavy.sh bench, `benchmarks.md`).
+		expect(whole - kept).toBeGreaterThan(100);
+	});
+});
+
+describe("the change feed", () => {
+	it("tells each adopted commit once, inside its batch, with its rows before and after", async () => {
+		const world = await cacheWorld([link("w", "a", "p/", 1)]);
+		const inside: boolean[] = [];
+		world.cache.subscribe(() => inside.push(world.batch.running));
+		await commit(world, {
+			write: (tx) => {
+				tx.update({ workspace: "w", thing: "a" }, { sort: 2 });
+				tx.put(link("w", "b", "p/b/"));
+			},
+		});
+		await commit(world, { write: (tx) => tx.delete({ workspace: "w", thing: "a" }) });
+		expect(inside).toEqual([true, true]);
+		expect(world.feeds.map((changes) => changes.map(({ before, after }) => [before?.sort, after?.thing]))).toEqual([
+			[
+				[1, "a"],
+				[undefined, "b"],
+			],
+			[[2, undefined]],
+		]);
+	});
+});
+
+describe("the change feed across caches", () => {
+	it("tells a commit's changes once every cache of the commit adopted", async () => {
+		const world = await cacheWorld();
+		const Others = defineTable("others", { version: 1, columns: { id: str() }, key: ["id"] });
+		const handle = await tableIn(world.store, Others);
+		const others = new TableCache(Others, handle.sql.table, {}, new Interner(), new CommitFeed(), "app.store");
+		await others.load(world.store, unreported, context);
+		const staged: StagedWrite[] = [];
+		const links = new TableChanges(world.handle, staged);
+		const rest = new TableChanges(handle, staged);
+		links.put(link("w", "a", "p/"));
+		rest.put({ id: "a" });
+		const refresh = new CacheRefresh([links, rest], context);
+		staged.push(refresh.write);
+		const seen: number[][] = [];
+		world.cache.subscribe(() => seen.push([world.cache.size, others.size]));
+		others.subscribe(() => seen.push([world.cache.size, others.size]));
+		const fence = { admit: () => true, adopt: () => world.batch.commit(() => refresh.adopt(), context) };
+		await world.store.commit(staged, fence, context);
+		expect(seen).toEqual([
+			[1, 1],
+			[1, 1],
+		]);
+	});
+});
+
+describe("memory", () => {
+	it("distinct ids written and deleted return the interned values, entries and heap to their base", async () => {
+		const world = await cacheWorld();
+		const round = async (from: number) => {
+			const ids = Array.from({ length: 2000 }, (_, at) => `${crypto.randomUUID()}-${from + at}`);
+			await commit(world, {
+				write: (tx) => {
+					for (const id of ids) tx.put(link(id, crypto.randomUUID(), `pi/${id}/`));
+				},
+			});
+			await commit(world, { write: (tx) => tx.deleteWhere((row: LinkRefs) => eq(row.shown, true)) });
+		};
+		await round(0);
+		world.feeds.length = 0;
+		const base = await settledHeap();
+		for (let each = 1; each <= 5; each++) {
+			await round(each * 2000);
+			world.feeds.length = 0;
+		}
+		expect(world.cache.size).toBe(0);
+		expect(world.cache.interned).toBe(0);
+		for (const index of world.cache.filings) expect(index.size).toBe(0);
+		// 10,000 links came and went; what stays is noise (well under a row's 300 bytes each).
+		expect((await settledHeap()) - base).toBeLessThan(1_000_000);
+	});
+});

@@ -29,6 +29,7 @@
 - Added Radius image generation to [codemode](docs/codemode.md#generate-images). Radius image and classifier models are now listed in the built-in catalog as well as through provider discovery
 - Added MCP `2026-07-28`, the stateless revision. Pi still starts every connection with `initialize`, so existing servers work as before. Servers that reject `initialize` are spoken to with `2026-07-28`, and their tool list changes are followed with `subscriptions/listen`; a stdio server that exits or refuses `server/discover` after rejecting `initialize` is started once more. `"protocol": "2026-07-28"` in `mcp.json` uses it with servers that speak both revisions. See [Protocol versions](docs/mcp.md#protocol-versions). Based on [#12479](https://github.com/earendil-works/pi/pull/12479) by [@dmmulroy](https://github.com/dmmulroy) ([#10416](https://github.com/earendil-works/pi/issues/10416))
 - Added `SessionManager.getCustomSessionDir()`, the custom session directory (`--session-dir`, `PI_CODING_AGENT_SESSION_DIR` or the `sessionDir` setting), or `undefined` for default storage
+- Published a JSON schema for `mcp.json`: add `"$schema": "https://pi.dev/schemas/mcp.schema.json"` for editor validation and completion ([#12563](https://github.com/earendil-works/pi/issues/12563))
 
 ### Changed
 
@@ -46,6 +47,7 @@
 - Changed the `ant-ling` default model from the retired `Ring-2.6-1T` to `Ling-3.1-flash`. Existing `models.json` files can keep `thinkingFormat: "ant-ling"` as a deprecated alias for `"deepseek"` ([#11800](https://github.com/earendil-works/pi/pull/11800) by [@lvisei](https://github.com/lvisei))
 - Replaced the retired `qwen4-max-preview` with `qwen4-max` on Qwen Token Plan Individual
 - Preserved the GitHub Copilot prompt cache when changing thinking levels on supported Claude 5.x and GPT-6 models or changing tools on supported Claude 5.x models. Copilot Claude models now support cache warming, and GPT-5.3 Codex and MAI-Code receive mid-conversation system messages where they take effect ([#12316](https://github.com/earendil-works/pi/issues/12316))
+- `/model` now lists unloaded llama.cpp models from the Hugging Face cache and `--models-dir`, not only presets, when the router autoloads models; the router loads the selected model on the first request ([#12730](https://github.com/earendil-works/pi/pull/12730) by [@julien-c](https://github.com/julien-c))
 
 ### Fixed
 
@@ -154,6 +156,11 @@
 - Fixed pi exiting immediately when its terminal goes away without SIGHUP, such as a Windows console host that exits, without saving the aborted turn or emitting `session_shutdown`. pi now runs the same session cleanup as for SIGHUP, without writing to the terminal, and exits with 129 after at most 5 seconds. The next start shows why pi exited, for example `pi exited on ... because its terminal went away (write EPIPE)`. An uncaught `EPIPE` or `EIO` that does not come from the terminal, such as a write to an exited child process, is now reported as a crash instead of exiting silently ([#12317](https://github.com/earendil-works/pi/issues/12317))
 - Fixed codemode scripts that declare `const` or `let` named `tools` or `console` failing with `SyntaxError: invalid redefinition of parameter name` before they ran ([#11878](https://github.com/earendil-works/pi/pull/11878) by [@arajkumar](https://github.com/arajkumar))
 - Fixed two `prompt()` calls that reach an idle session in the same tick both starting a run, so the second failed with `Agent is already processing a prompt`; the second prompt now queues into the first run by its `streamingBehavior` ([#12186](https://github.com/earendil-works/pi/issues/12186))
+- Fixed `/login llama.cpp` reporting that no models are loaded before its catalog refresh finished; the guidance now waits for the refresh and points to `/model` when models are available ([#12730](https://github.com/earendil-works/pi/pull/12730) by [@julien-c](https://github.com/julien-c))
+- Fixed unloaded llama.cpp models without a configured context size getting a 128000-token context window: Pi now uses the trained context length the router reports for them (`context_length` in `GET /models`)
+- Fixed shifted characters (uppercase letters, `"`, `:`) not being typed in dialogs and search boxes such as `/login`, `/resume`, `/model` and `/settings` in terminals using xterm `modifyOtherKeys` (xterm, tmux, VS Code, GNOME Terminal, Apple Terminal), and `/tree` search ignoring keys in those terminals and with the Kitty keyboard protocol ([#12727](https://github.com/earendil-works/pi/issues/12727), [#12728](https://github.com/earendil-works/pi/pull/12728) by [@acmerfight](https://github.com/acmerfight))
+- Fixed Shift+Backspace and Shift+Delete doing nothing in dialogs, search boxes and `/tree` search with the Kitty keyboard protocol or xterm `modifyOtherKeys`; they now delete as in the editor, through the `tui.editor.deleteCharBackward` and `tui.editor.deleteCharForward` defaults ([#12727](https://github.com/earendil-works/pi/issues/12727))
+- Fixed the `overlay-test` and `overlay-qa-tests` example extensions dropping keys sent as Kitty CSI-u or xterm `modifyOtherKeys` sequences
 
 ### Removed
 

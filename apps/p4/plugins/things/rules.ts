@@ -6,12 +6,15 @@
 // by every route (`takenFromNamed`), and a people switch naming a person hides them by every route (`hiddenHere`). The
 // index (`access.ts`) computes with these and nothing else. The rules decided since main (✕ on Agents vetoes every
 // agent route, the owner's Manage ticks locked, management ticks to named parties, workspace-managed groups in their
-// subtree) are ERNDL-1247's; Make ticks and `makes` ERNDL-1246's.
+// subtree) are ERNDL-1247's. A workspace's own Make ticks are kept apart for `makes` (`makes.ts`); archived comes down.
 
 import type { Static } from "@earendil-works/p4/v1";
-import type { Answer as AnswerSchema } from "./contract.server.ts";
+import type { Answer as AnswerSchema, Archived } from "./contract.server.ts";
+import type { TickFor } from "./contract.ts";
 import { type Party, type Source, WORKSPACE_KIND } from "./contract.ts";
-import type { Stacking, TickFor } from "./kind.ts";
+import type { Stacking } from "./kind.ts";
+import { isMakeTick, type MakeRows, sameMakes } from "./makes.ts";
+import type { AppInfo } from "./workspace.ts";
 
 /** A party's key (`partyKey`), as the maps in memory are keyed. */
 export type PartyKey = string;
@@ -45,13 +48,9 @@ export type TickEntry = {
 export type WorkspaceEntries = {
 	/** Its id: the id of its own thing, whose grants are written here (item 88). */
 	readonly id: string;
-	/**
-	 * Its own thing's family member (of `things.workspace`), and that member's declaration its thing was written under.
-	 */
-	readonly familyMember: string;
-	readonly memberVersion: number;
-	readonly memberFingerprint: string;
-	/** Its own thing's name. */
+	/** Its workspace kind (its line's). */
+	readonly kind: string;
+	/** Its name (its line's). */
 	readonly name: string;
 	/** The workspace above (`""`: none, the root). */
 	readonly parent: string;
@@ -65,8 +64,10 @@ export type WorkspaceEntries = {
 	readonly switches: ReadonlyMap<string, boolean>;
 	/** The tick rows written here on other things. */
 	readonly ticks: readonly TickEntry[];
-	/** The tick rows written here on the workspace's own thing (item 88). */
+	/** The tick rows written here on the workspace's own thing (item 88), Make ticks among them. */
 	readonly ownTicks: readonly TickEntry[];
+	/** Its own archived mark (target §8, "Archived workspaces"): when and by whom; `undefined`: not archived here. */
+	readonly archived: { readonly at: number; readonly by: Source } | undefined;
 };
 
 /**
@@ -84,9 +85,9 @@ export type ThingHere = {
 
 /**
  * What the workspace's own thing gives here (item 88: its own grants, written at itself, count here only and never come
- * down): as a thing linked here.
+ * down): as a thing linked here, and its Make ticks given and withheld per party (`makes.ts`).
  */
-export type OwnHere = ThingHere & { readonly id: string };
+export type OwnHere = ThingHere & { readonly id: string; readonly make: MakeRows };
 
 /**
  * What a workspace ends up with: the things available, the parties present, the persons hidden by every route, and its
@@ -97,6 +98,7 @@ export type WorkspaceAccess = {
 	readonly present: ReadonlySet<PartyKey>;
 	readonly hidden: ReadonlySet<PartyKey>;
 	readonly own: OwnHere | undefined;
+	readonly archived: Archived;
 };
 
 /**
@@ -111,6 +113,8 @@ export type KindsLookup = {
 	versionOf(kind: string): number;
 	/** How several things of the kind reaching one workspace combine (`all` for a kind no plugin registers). */
 	stackingOf(kind: string): Stacking;
+	/** The interface it implements as registered now (`""`: none, or a kind no plugin registers; target §7). */
+	interfaceOf(kind: string): string;
 };
 
 /** A person's entries: the owner flag, and their groups (party key, outside). */
@@ -140,13 +144,20 @@ export const ABOVE_THE_ROOT: WorkspaceAccess = {
 	present: new Set(),
 	hidden: new Set(),
 	own: undefined,
+	archived: "no",
 };
 
 /**
  * What a workspace that does not exist, or one below a workspace that is gone (a removal under way), ends up with:
  * nothing (its own entries count for nothing once its line above is cut).
  */
-export const GONE: WorkspaceAccess = { things: new Map(), present: new Set(), hidden: new Set(), own: undefined };
+export const GONE: WorkspaceAccess = {
+	things: new Map(),
+	present: new Set(),
+	hidden: new Set(),
+	own: undefined,
+	archived: "no",
+};
 
 /** Counts as nothing. */
 export const NOBODY: Counted = { parties: [], named: undefined };
@@ -155,14 +166,24 @@ const EVERYONE = "everyone";
 const AGENTS = "agents";
 const NO_TICKS: ReadonlyMap<PartyKey, ReadonlySet<string>> = new Map();
 
-/** What a workspace ends up with (rules 1 to 3): shares with `above` whatever its own entries leave as it is. */
-export function accessHere(above: WorkspaceAccess, own: WorkspaceEntries, kinds: KindsLookup): WorkspaceAccess {
+/**
+ * What a workspace ends up with (rules 1 to 3): shares with `above` whatever its own entries leave as it is; its own
+ * thing `ownThing` (what `ownHere` makes of `own`, which the index keeps while `own` stands); archived by its own mark,
+ * or from above.
+ */
+export function accessHere(
+	above: WorkspaceAccess,
+	own: WorkspaceEntries,
+	kinds: KindsLookup,
+	ownThing: OwnHere,
+): WorkspaceAccess {
 	if (above === GONE) return GONE;
 	return {
 		things: thingsHere(above.things, own, kinds),
 		present: partiesHere(above.present, own),
 		hidden: hiddenHere(above.hidden, own),
-		own: ownHere(own, kinds),
+		own: ownThing,
+		archived: own.archived !== undefined ? "here" : above.archived === "no" ? "no" : "above",
 	};
 }
 
@@ -217,10 +238,11 @@ function dropFarther(here: Map<string, ThingHere>, own: WorkspaceEntries, kinds:
 
 /**
  * The workspace's own thing (item 88): what its own grants (thing: itself), written here, give, with what is withheld
- * here; its kind's ticks (the workspace ticks) count as for any thing.
+ * here; its kind's ticks (the workspace ticks) count as for any thing, its Make ticks apart (`makes.ts`): `make`, which
+ * the index passes when it keeps earlier rows equal to these (what a view's `makes` are reused by).
  */
-function ownHere(own: WorkspaceEntries, kinds: KindsLookup): OwnHere {
-	const rows = own.ownTicks;
+export function ownHere(own: WorkspaceEntries, kinds: KindsLookup, make: MakeRows = makeRowsOf(own.ownTicks)): OwnHere {
+	const rows = own.ownTicks.filter((row) => !isMakeTick(row.tick));
 	const given = linkedHere(
 		WORKSPACE_KIND,
 		own.id,
@@ -229,7 +251,19 @@ function ownHere(own: WorkspaceEntries, kinds: KindsLookup): OwnHere {
 	);
 	const withholding = rows.filter((row) => !row.gives);
 	const thing = withholding.length === 0 ? given : withheld(given, withholding);
-	return { ...thing, id: own.id };
+	return { ...thing, id: own.id, make };
+}
+
+/** The Make ticks among `rows` (a workspace's own), given and withheld per party. */
+export function makeRowsOf(rows: readonly TickEntry[]): MakeRows {
+	const given = new Map<PartyKey, Set<string>>();
+	const withheld = new Map<PartyKey, Set<string>>();
+	for (const { party, tick, gives } of rows) {
+		if (!isMakeTick(tick)) continue;
+		const into = gives ? given : withheld;
+		into.set(party, (into.get(party) ?? new Set<string>()).add(tick));
+	}
+	return { given, withheld };
 }
 
 /**
@@ -358,21 +392,15 @@ export function answerOf(
 	return answer(given.kind, kinds, [...union].sort(), depth, facts);
 }
 
-/**
- * What an answer says of a thing beyond its ticks: its name (every reference's), its family member and the member's
- * declaration its config was written under (version and fingerprint: a family's admission reads them, target §7).
- */
-export type Answered = {
-	readonly name: string;
-	readonly familyMember: string;
-	readonly memberVersion: number;
-	readonly memberFingerprint: string;
-};
+/** What an answer says of a thing beyond its ticks and its kind's data: its name (every reference's). */
+export type Answered = { readonly name: string };
 
-/** The answer of `ticks` on a thing of `kind`, `depth` above, with `facts`' answered fields (its facts carry more). */
+/**
+ * The answer of `ticks` on a thing of `kind`, `depth` above, with `facts`' answered fields (its facts carry more) and
+ * its kind's interface as registered now (target §7).
+ */
 function answer(kind: string, kinds: KindsLookup, ticks: string[], depth: number, facts: Answered): Answer {
-	const { name, familyMember, memberVersion, memberFingerprint } = facts;
-	return { kind, version: kinds.versionOf(kind), ticks, depth, name, familyMember, memberVersion, memberFingerprint };
+	return { kind, version: kinds.versionOf(kind), ticks, depth, name: facts.name, implements: kinds.interfaceOf(kind) };
 }
 
 /**
@@ -416,9 +444,20 @@ export function sameAnswer(a: Answer | undefined, b: Answer | undefined): boolea
 	if (a === b) return true;
 	if (a === undefined || b === undefined || a.kind !== b.kind || a.version !== b.version) return false;
 	if (a.depth !== b.depth || a.name !== b.name) return false;
-	if (a.familyMember !== b.familyMember || a.memberVersion !== b.memberVersion) return false;
-	if (a.memberFingerprint !== b.memberFingerprint) return false;
+	if (a.implements !== b.implements) return false;
+	if (a.archived !== b.archived || !sameApp(a.app, b.app)) return false;
+	if (a.makes !== b.makes && (a.makes === undefined || b.makes === undefined || !sameMakes(a.makes, b.makes))) {
+		return false;
+	}
 	return sameNames(a.ticks, b.ticks) && sameNames(a.above ?? NO_NAMES, b.above ?? NO_NAMES);
+}
+
+/** Whether two answers' inherited apps say the same: field by field. */
+function sameApp(a: AppInfo | null | undefined, b: AppInfo | null | undefined): boolean {
+	if (a === b) return true;
+	if (a === undefined || b === undefined || a === null || b === null) return false;
+	if (a.view !== b.view || a.kind !== b.kind || a.workspace !== b.workspace) return false;
+	return a.highest === b.highest && sameNames(a.between, b.between);
 }
 
 const NO_NAMES: readonly string[] = [];

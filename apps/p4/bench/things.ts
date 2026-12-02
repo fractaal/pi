@@ -2,13 +2,14 @@
 // S2: Pi > Org > 5 teams > 20 projects > 2,000 sessions; 30 things in Pi, 3 per team, 2 per project, 3 per session; 50
 // persons, 10 groups, two put into each team; each session's agent put into it. 100 sessions' agents hold every board
 // their session gives them, 30 persons 15 each, every hold over an in-memory link from a client host of its own, as a
-// worker's and a page's do. Sides, each in a process of its own, alternated over 3 rounds:
+// worker's and a page's do. Sides, each in a process of its own, alternated over 20 rounds (10 in a quick run):
 // - `p4`: p4's things layer (`admitThing` over `Gives` and the index);
 // - `p4-baseline`: the same holds of a bare kind (the board's members and ticks under another name) admitted by a
 //   derive over one shared local per thing, granted Read as every p4 holder of the seed is (each side asserts every
 //   hold's grant): Chord's own cost of an admitted hold with the same granted members, no access model; what "over
 //   Chord's own" is measured against;
-// - `p3`: main's things plugin (`things-p3-side.ts`), driven, not edited.
+// - `p3` (`--app p3`, recording the same names where it has the measure): main's things plugin
+//   (`support/things-p3-side.ts`), driven, not edited.
 // Heap and times run with no-op telemetry (the in-memory recorder keeps a record per add, a false leak); counted
 // work (reads, the write's wait, commit and adopt) runs once more per side with the recorder, apart. After the seed the
 // things plugin is reloaded, so the holds start cold. Measured: the heap per held thing; the holds' start and the
@@ -18,13 +19,19 @@
 // (the linked workspace read again, its join bringing the new `linkCount`: no keyed read, only that workspace's views
 // asked), and the facts map's memory per thing; the picker of a person in Pi and the owner's, a leaf commit while that
 // person holds 15 groups (their views asked by it), and a leaf commit asking 30 group views that all look at it; and on
-// p4 the families' (ERNDL-1245): the heap per holder of a family's thing (1,000 session agents holding a remote device)
-// beside the same holds of a plain kind with the family's members and ticks (`bench.device-twin`), and a family member
-// uninstalled and reinstalled with 100 holders of one of its things and 100 of another member's: the time to the last
-// holder, the re-admissions (100 and none each way), and the heap over 100 such rounds (after 100 to warm up) beside
-// 100 pairs of plain reloads of the member's plugin (installed throughout).
-// Run from apps/p4 with Node 26, through heavy.sh bench:
-//   node --expose-gc --conditions=source --disable-warning=ExperimentalWarning bench/things.ts
+// p4 a kind implementing an interface (ERNDL-1346): the heap per holder of a remote device (1,000 session agents
+// holding one) beside the same holds of a plain kind with the device's merged members and ticks
+// (`bench.device-twin`), and the remote device's plugin uninstalled and reinstalled with 100 holders of a remote
+// device and 100 of the local one (another kind of the interface): the time to the last holder, the re-admissions (100
+// and none each way), and the heap over 100 such rounds (after 100 to warm up) beside 100 pairs of plain reloads of the
+// plugin (installed throughout); and on p4 the workspace kinds' rows (ERNDL-1246, ERNDL-1346): a new session to its
+// commit and to `made` done, a team with 400 sessions below archived and restored with 100 `Workspace` holders below,
+// `Things.archivedOf` over the 2,000 sessions, the own answer per call at each depth, a workspace kind installed and
+// removed with those 100 holders offered it.
+// Every number is recorded in the result format (`support/result.ts`, performance.md "A bench and the result format"):
+// a run's samples (a measure repeated within a run) and each run's single readings make a metric's samples; counted
+// work comes from the one recorded run. Run from apps/p4 with Node 26, through heavy.sh bench (or `bench:compare`):
+//   node --conditions=source --disable-warning=ExperimentalWarning bench/things.ts [--app p3]
 
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -50,21 +57,31 @@ import {
 	Server,
 	sqliteBackend,
 	str,
-	unknown,
 	until,
 } from "@earendil-works/p4/v1";
 import { InMemoryTelemetryContext, NOOP_TELEMETRY_CONTEXT, type TelemetryContext } from "@earendil-works/pi-telemetry";
-import { Gives, ThingsStore, type TickInput } from "../plugins/things/contract.server.ts";
+import { Gives, OneThing, Things, ThingsStore, type TickInput } from "../plugins/things/contract.server.ts";
 import type { Caller, CleanupSource, ManagedBy, Party, Source } from "../plugins/things/contract.ts";
 import { FactsMap } from "../plugins/things/facts.ts";
 import { Group } from "../plugins/things/group.ts";
+import { MAKE_ANY, mayMake } from "../plugins/things/makes.ts";
 import thingsServer from "../plugins/things/server.ts";
-import { DEVICE_BUILDS, DEVICES, Device, NO_REMOTE, REMOTE } from "../plugins/things/test/devices.ts";
+import {
+	Address,
+	DEVICE_BUILDS,
+	DEVICES,
+	Local,
+	NO_REMOTE,
+	REMOTE,
+	Remote,
+	RemoteStore,
+} from "../plugins/things/test/devices.ts";
 import { BOARD, BOARD_PLUGIN, Board } from "../plugins/things/test/kinds.ts";
 import { RUNTIME, signOutsStub } from "../plugins/things/test/world.ts";
-import { thingServer } from "../plugins/things/thing-server.ts";
-import { summary } from "./support/result.ts";
-import { p3Side } from "./things-p3-side.ts";
+import { thingServer, workspaceServer } from "../plugins/things/thing-server.ts";
+import { defineWorkspace, Workspace } from "../plugins/things/workspace.ts";
+import { benchResults, type Threshold } from "./support/result.ts";
+import { p3Side } from "./support/things-p3-side.ts";
 
 /** A tick's label in the bench. */
 const LABEL = { namespace: "bench", key: "tick", params: [] };
@@ -100,59 +117,208 @@ export type BenchSide = {
 	/** A link by server code, or by `caller` (then linking's check runs). */
 	link: ((workspace: string, thing: string, caller?: Caller) => Promise<unknown>) | undefined;
 	/**
-	 * p4 only: the device family's plugins and its plain twin loaded, after the seed's measures: the remote device
-	 * `installed`, `uninstalled`, or `renewed` (its plugin reloaded, installed as before).
+	 * p4 only: the device interface's plugins and the remote device's plain twin loaded, after the seed's measures: the
+	 * remote device's plugin `installed`, `uninstalled`, or `renewed` (reloaded, installed as before).
 	 */
 	devices: ((remote: "installed" | "uninstalled" | "renewed") => Promise<void>) | undefined;
+	/** p4 only: the plugin of a further workspace kind (`BenchArea`) loaded or not (ERNDL-1246). */
+	area: ((installed: boolean) => Promise<void>) | undefined;
 	close(): Promise<void>;
 };
+
+/** What one side's run measured, by key: one value, or the samples of a measure repeated within the run. */
+type Samples = Record<string, number | readonly number[]>;
 
 const SIDES = ["p4", "p4-baseline", "p3"] as const;
 type SideName = (typeof SIDES)[number];
 
 const BY: Source = { kind: "plugin", plugin: "bench" };
 
-/** Runs the sides alternated (heap and times), then once each recorded (counted work); prints medians. */
-function drive(): void {
-	const run = (side: SideName, telemetry: "none" | "recorded") => {
-		const child = spawnSync(
-			process.execPath,
-			[...process.execArgv, import.meta.filename, "--side", side, "--telemetry", telemetry],
-			{ encoding: "utf8", timeout: 900_000 },
-		);
-		if (child.status !== 0) throw new Error(`${side}: ${child.stderr}`);
-		return JSON.parse(child.stdout.trim().split("\n").at(-1)!) as Record<string, number>;
-	};
-	const runs = new Map<SideName, Record<string, number>[]>();
-	for (let round = 0; round < 3; round++) {
-		for (const side of SIDES) runs.set(side, [...(runs.get(side) ?? []), run(side, "none")]);
+/** How a run's key is recorded: its metric's name, what it counts, and from which run it comes. */
+type MetricOf = {
+	readonly key: string;
+	readonly name: string;
+	/** `ms`: times; `KiB`, `bytes`: heap per operation (recorded in bytes); `count`: counted work. */
+	readonly unit: "ms" | "KiB" | "bytes" | "count";
+	/** Measured with the in-memory recorder (counted work, the write's phases): the one recorded run's. */
+	readonly recorded?: true;
+	readonly threshold?: Threshold;
+};
+
+/**
+ * The heap per held thing moves by about 20 bytes between runs of the same code (15.71, 15.73 and 15.73 KiB over three
+ * bench runs, ERNDL-1245 round 2 and ERNDL-1246): a change counts from 64 bytes a holder.
+ */
+const PER_HOLD = { kind: "absolute", amount: 64 } as const;
+
+/**
+ * The heap per uninstall and reinstall round or per two plain reloads read 3.4, 10.9 and 11.2 KiB (and 1.0, 9.9 and 10.0) on the same
+ * code: V8's optimized code landing in the measured rounds or not. A change counts from 16 KiB a round.
+ */
+const PER_ROUND = { kind: "absolute", amount: 16_384 } as const;
+
+/** Every metric the bench records, in its table's order (a side records those it measured: p3 has fewer). */
+const METRICS: readonly MetricOf[] = [
+	{ key: "holdsMs", name: "the seed's holds starting, the index cold", unit: "ms" },
+	{ key: "perHoldKiB", name: "heap per held thing", unit: "KiB", threshold: PER_HOLD },
+	{ key: "coldReads", name: "the seed's holds: index reads", unit: "count", recorded: true },
+	{ key: "rootWriteMs", name: "a root change: its write", unit: "ms" },
+	{ key: "rootLastMs", name: "a root change: to its last agent holder", unit: "ms" },
+	{ key: "rootWaitMs", name: "a root change: the write's wait (recorded)", unit: "ms", recorded: true },
+	{ key: "rootCommitMs", name: "a root change: the commit (recorded)", unit: "ms", recorded: true },
+	{ key: "rootAdoptMs", name: "a root change: the index's adopt (recorded)", unit: "ms", recorded: true },
+	{ key: "leafWriteMs", name: "a leaf change: its write", unit: "ms" },
+	{ key: "leafLastMs", name: "a leaf change: to its holder", unit: "ms" },
+	{ key: "leafWaitMs", name: "a leaf change: the write's wait (recorded)", unit: "ms", recorded: true },
+	{ key: "leafCommitMs", name: "a leaf change: the commit (recorded)", unit: "ms", recorded: true },
+	{ key: "leafAdoptMs", name: "a leaf change: the index's adopt (recorded)", unit: "ms", recorded: true },
+	{ key: "workerQuestionMs", name: "a worker's first question, cold", unit: "ms" },
+	{ key: "workerHoldsMs", name: "a worker's holds starting", unit: "ms" },
+	{ key: "madeWorkspaceMs", name: "a plain workspace made by server code", unit: "ms" },
+	{ key: "removalCutMs", name: "a removal's first commit", unit: "ms" },
+	{ key: "cleanup50Ms", name: "a source's cleanup with the persons it made", unit: "ms" },
+	{ key: "renameWriteMs", name: "a rename: its write", unit: "ms" },
+	{ key: "renameLastMs", name: "a rename: to its last holder", unit: "ms" },
+	{ key: "renameReads", name: "a rename: index reads", unit: "count", recorded: true },
+	{ key: "linkElsewhereMs", name: "a link elsewhere", unit: "ms" },
+	{ key: "linkElsewhereReads", name: "a link elsewhere: index reads", unit: "count", recorded: true },
+	{ key: "linkCheckedMs", name: "a checked link from above", unit: "ms" },
+	{ key: "linkCheckedRows", name: "a checked link from above: rows read", unit: "count", recorded: true },
+	{ key: "factsBytesPerThing", name: "facts map per thing", unit: "bytes" },
+	{ key: "pickerPersonMs", name: "the picker of a person in Pi", unit: "ms" },
+	{ key: "pickerPersonOffered", name: "the picker of a person in Pi: rows offered", unit: "count" },
+	{ key: "pickerOwnerMs", name: "the owner's picker", unit: "ms" },
+	{ key: "pickerOwnerOffered", name: "the owner's picker: rows offered", unit: "count" },
+	{ key: "leafGroupViewsLastMs", name: "a leaf commit with a person's group views", unit: "ms" },
+	{
+		key: "leafGroupViewsReads",
+		name: "a leaf commit with a person's group views: reads",
+		unit: "count",
+		recorded: true,
+	},
+	{
+		key: "leafGroupViewsRows",
+		name: "a leaf commit with a person's group views: rows",
+		unit: "count",
+		recorded: true,
+	},
+	{ key: "groupsAttachMs", name: "a person's group views attaching", unit: "ms" },
+	{ key: "groupsAttachReads", name: "a person's group views attaching: reads", unit: "count", recorded: true },
+	{ key: "groupsAttachRows", name: "a person's group views attaching: rows", unit: "count", recorded: true },
+	{ key: "groupJoinMs", name: "a group joined", unit: "ms" },
+	{ key: "groupJoinReads", name: "a group joined: reads", unit: "count", recorded: true },
+	{ key: "groupJoinRows", name: "a group joined: rows", unit: "count", recorded: true },
+	{ key: "memberAddedMs", name: "a member added to a big group", unit: "ms" },
+	{ key: "memberAddedLoaded", name: "a member added to a big group: loaded", unit: "count" },
+	{ key: "leafOverlappingViewsLastMs", name: "a leaf commit asking overlapping group views", unit: "ms" },
+	{
+		key: "leafOverlappingViewsReads",
+		name: "a leaf commit asking overlapping group views: reads",
+		unit: "count",
+		recorded: true,
+	},
+	{
+		key: "leafOverlappingViewsRows",
+		name: "a leaf commit asking overlapping group views: rows",
+		unit: "count",
+		recorded: true,
+	},
+	{
+		key: "implementingHoldKiB",
+		name: "heap per holder of a kind implementing an interface",
+		unit: "KiB",
+		threshold: PER_HOLD,
+	},
+	{ key: "twinHoldKiB", name: "heap per holder of its plain twin", unit: "KiB", threshold: PER_HOLD },
+	{ key: "kindUninstallLastMs", name: "an implementing kind uninstalled: to its last holder", unit: "ms" },
+	{ key: "kindUninstallBuilds", name: "an implementing kind uninstalled: its holders built again", unit: "count" },
+	{
+		key: "kindUninstallOtherBuilds",
+		name: "an implementing kind uninstalled: another kind's holders built again",
+		unit: "count",
+	},
+	{ key: "kindReinstallLastMs", name: "an implementing kind reinstalled: to its last holder", unit: "ms" },
+	{ key: "kindReinstallBuilds", name: "an implementing kind reinstalled: its holders built again", unit: "count" },
+	{
+		key: "kindReinstallOtherBuilds",
+		name: "an implementing kind reinstalled: another kind's holders built again",
+		unit: "count",
+	},
+	{ key: "kindRoundHeapKiB", name: "heap per uninstall and reinstall round", unit: "KiB", threshold: PER_ROUND },
+	{ key: "kindTwoReloadsHeapKiB", name: "heap per two plain reloads", unit: "KiB", threshold: PER_ROUND },
+	{ key: "newSessionCommitMs", name: "a new session: to its commit", unit: "ms" },
+	{ key: "newSessionMadeMs", name: "a new session: to its made", unit: "ms" },
+	{ key: "archiveCommitMs", name: "a team archived or restored: the commit", unit: "ms" },
+	{ key: "archiveLastMs", name: "a team archived or restored: to its last Workspace holder", unit: "ms" },
+	{ key: "archiveAttempts", name: "a team archived or restored: objects built", unit: "count", recorded: true },
+	{ key: "archivedOf2000ColdMs", name: "archivedOf of every session, cold", unit: "ms" },
+	{ key: "archivedOf2000WarmMs", name: "archivedOf of every session, warm", unit: "ms" },
+	{ key: "ownAnswerDepth1Ms", name: "the own answer at depth 1", unit: "ms" },
+	{ key: "ownAnswerDepth2Ms", name: "the own answer at depth 2", unit: "ms" },
+	{ key: "ownAnswerDepth3Ms", name: "the own answer at depth 3", unit: "ms" },
+	{ key: "ownAnswerDepth4Ms", name: "the own answer at depth 4", unit: "ms" },
+	{
+		key: "workspaceKindFlipLastMs",
+		name: "a workspace kind installed or removed: to its last holder",
+		unit: "ms",
+	},
+	{
+		key: "workspaceKindFlipAsked",
+		name: "a workspace kind installed or removed: views asked",
+		unit: "count",
+		recorded: true,
+	},
+	{
+		key: "workspaceKindFlipAttempts",
+		name: "a workspace kind installed or removed: objects built",
+		unit: "count",
+		recorded: true,
+	},
+];
+
+/**
+ * Runs the side's runs, each in a process of its own: `--app p3` p3's, else p4's alternated with the baseline's (heap
+ * and times, no-op telemetry), then one recorded run (counted work); records every metric and writes the results.
+ */
+async function drive(app: "p4" | "p3"): Promise<void> {
+	const results = benchResults("things");
+	const sides: readonly SideName[] = app === "p3" ? ["p3"] : ["p4", "p4-baseline"];
+	const runs = new Map<SideName, Samples[]>(sides.map((side) => [side, []]));
+	for (let round = 0, rounds = results.runs(20, 10); round < rounds; round++) {
+		for (const side of sides) runs.get(side)!.push(runOf(side, "none"));
 	}
-	const counted = { p4: run("p4", "recorded"), p3: run("p3", "recorded") };
-	const of = (side: SideName, key: string) => {
-		const values = runs
-			.get(side)!
-			.map((each) => each[key])
-			.filter((value) => value !== undefined);
-		return values.length === 0 ? undefined : summary(values as number[]).median;
-	};
-	const show = (value: number | undefined) => (value === undefined ? "-" : value.toFixed(2));
-	console.log(
-		`Node ${process.versions.node}; medians of 3 runs (no-op telemetry); counted work from one recorded run`,
-	);
-	console.log(`${"".padEnd(44)}${"p4".padStart(12)}${"p3".padStart(12)}`);
-	const keys = new Set([...Object.keys(runs.get("p4")![0]!), ...Object.keys(runs.get("p3")![0]!)]);
-	for (const key of keys)
-		console.log(`${key.padEnd(44)}${show(of("p4", key)).padStart(12)}${show(of("p3", key)).padStart(12)}`);
-	console.log(
-		`${"perHold over Chord's own (p4 - baseline)".padEnd(44)}${show(of("p4", "perHoldKiB")! - of("p4-baseline", "perHoldKiB")!).padStart(12)}`,
-	);
-	// Each run's numbers too: a median of three hides which runs made it.
-	for (const side of SIDES) console.log(`runs ${side}: ${JSON.stringify(runs.get(side))}`);
-	console.log("counted (recorded run):");
-	for (const key of new Set([...Object.keys(counted.p4), ...Object.keys(counted.p3)])) {
-		if (!/Reads|Rows|Wait|Commit|Adopt|Asked/.test(key)) continue;
-		console.log(`${key.padEnd(44)}${show(counted.p4[key]).padStart(12)}${show(counted.p3[key]).padStart(12)}`);
+	const recorded = runOf(app, "recorded");
+	const valuesOf = (from: readonly Samples[], key: string) =>
+		from.flatMap((run) => (run[key] === undefined ? [] : [run[key]].flat()));
+	for (const { key, name, unit, recorded: counted, threshold } of METRICS) {
+		const values = valuesOf(counted ? [recorded] : runs.get(app)!, key);
+		if (values.length === 0) continue;
+		const options = threshold === undefined ? {} : { threshold };
+		if (unit === "ms") results.time(name, values, options);
+		else if (unit === "count") results.count(name, values, options);
+		else results.perOperation(name, unit === "KiB" ? values.map((kib) => kib * 1024) : values, options);
 	}
+	if (app === "p4") {
+		// Each round's p4 run beside its baseline run: the heap per hold over Chord's own, paired by round.
+		const [p4, baseline] = [
+			valuesOf(runs.get("p4")!, "perHoldKiB"),
+			valuesOf(runs.get("p4-baseline")!, "perHoldKiB"),
+		];
+		const over = p4.map((kib, i) => (kib - baseline[i]!) * 1024);
+		results.perOperation("heap per held thing over Chord's own", over, { threshold: PER_HOLD });
+	}
+	await results.write();
+}
+
+/** One run of `side` in a process of its own (with `--expose-gc`, for the heap readings), its samples. */
+function runOf(side: SideName, telemetry: "none" | "recorded"): Samples {
+	const child = spawnSync(
+		process.execPath,
+		[...process.execArgv, "--expose-gc", import.meta.filename, "--side", side, "--telemetry", telemetry],
+		{ encoding: "utf8", timeout: 900_000 },
+	);
+	if (child.status !== 0) throw new Error(`${side}: ${child.stderr}`);
+	return JSON.parse(child.stdout.trim().split("\n").at(-1)!) as Samples;
 }
 
 /** The baseline's bare kind: the board's members and ticks under another name (the same reference to hold). */
@@ -209,36 +375,85 @@ const bareFacet = defineFacet((host) => {
 });
 
 /**
- * The device family's ticks and members as a plain kind: the family holder's like-for-like control (the same granted
- * members, built the same way; no family member, no config).
+ * The remote device's merged members and ticks as a plain kind: the implementing kind's holder's like-for-like control
+ * (the same granted members, built the same way, its address in the same store; no interface).
  */
 const DeviceTwin = defineThing("bench.device-twin", {
 	version: 1,
 	makers: "people",
-	state: { status: oneOf("ready", "unavailable"), config: unknown() },
-	methods: { setConfig: method(obj({ config: unknown() })), doUse: method(undefined, str()) },
+	state: { status: oneOf("ready", "unavailable"), address: str() },
+	methods: { setAddress: method(Address), doUse: method(undefined, str()) },
 	ticks: {
 		use: { label: LABEL, for: "people", gives: ["doUse"] },
 		work: { label: LABEL, for: "agents" },
-		edit: { label: LABEL, for: "people", gives: ["config", "setConfig"] },
+		edit: { label: LABEL, for: "people", gives: ["address", "setAddress"] },
 	},
 	defaultTicks: { everyone: ["use"], agents: ["work"] },
 });
 
-/** The twin's plugin: `implement` as the device family's (`serveDevices`), without a member. */
+/** The twin's plugin: `implement` as the remote device's (`test/devices.ts`), its address in the remote store. */
 const TWIN = {
 	name: "bench-twin",
 	facet: defineFacet((host) =>
 		thingServer(host, DeviceTwin, {
-			implement: (args) => ({
-				status: constant("ready"),
-				config: () => args.config,
-				setConfig: ({ config }, ctx) => args.writeConfig(config, ctx),
-				doUse: async () => args.thing,
-			}),
+			implement: ({ thing, self }) => {
+				const store = self.get(RemoteStore, {});
+				const row = self.liveQuery(store.addresses.one, { thing }, { first: 1 });
+				const address = self.derive([row], ([{ rows }]) => rows[0]?.host ?? "");
+				return {
+					status: constant("ready" as const),
+					doUse: async () => `twin ${address.value} ${thing}`,
+					address: () => address,
+					setAddress: async ({ host: at }, ctx) => store.put({ thing, host: at }, ctx),
+				};
+			},
 		}),
 	),
 };
+
+/** A session's shape (target §9, ERNDL-1246): a leaf with its named agent party, whose `made` makes one board in it. */
+const BenchSession = defineWorkspace("bench.session", {
+	leaf: true,
+	agent: true,
+	makers: "anyone",
+	input: obj({}),
+});
+
+/** A further workspace kind, installed while the bench measures a workspace kind registering. */
+const BenchArea = defineWorkspace("bench.area", {
+	leaf: false,
+	makers: "anyone",
+	input: obj({}),
+});
+
+/** Each made session's `made` done, by its id (made by whichever side asks first: the make or its `made`). */
+const sessionsMade = new Map<string, PromiseWithResolvers<void>>();
+
+/** The promise of session `id`'s `made` (see `sessionsMade`). */
+function sessionMade(id: string): PromiseWithResolvers<void> {
+	let made = sessionsMade.get(id);
+	if (made === undefined) {
+		made = Promise.withResolvers<void>();
+		sessionsMade.set(id, made);
+	}
+	return made;
+}
+
+/** The session kind's server side: its `made` makes one board in the new session. */
+const sessionFacet = defineFacet((host) => {
+	workspaceServer(host, BenchSession, {
+		made: async ({ workspace, by }, ctx) => {
+			await (await ctx.get(Things, {})).make({ kind: Board.name, name: "seed", workspace, input: {}, by }, ctx);
+			sessionMade(workspace).resolve();
+		},
+	});
+});
+
+/** The further workspace kind's plugin (`installed: false`: as after its removal). */
+const areaFacetOf = (installed: boolean) =>
+	defineFacet((host) => {
+		if (installed) workspaceServer(host, BenchArea, {});
+	});
 
 /** p4's things layer with its test board (and the baseline's bare kind) on a host of its own. */
 async function p4Side(telemetry: TelemetryContext): Promise<BenchSide> {
@@ -252,7 +467,14 @@ async function p4Side(telemetry: TelemetryContext): Promise<BenchSide> {
 		onError: (error) => console.error(error),
 	});
 	const things = { name: "@earendil-works/p4-things", facet: thingsServer };
-	const plugins = [things, RUNTIME, BOARD, signOutsStub().plugin, { name: "bench", facet: bareFacet }];
+	const plugins = [
+		things,
+		RUNTIME,
+		BOARD,
+		signOutsStub().plugin,
+		{ name: "bench", facet: bareFacet },
+		{ name: "bench-sessions", facet: sessionFacet },
+	];
 	await host.load(plugins, context);
 	let s = await host.get(ThingsStore, {}, context);
 	const pi = (await s.workspaces.children.page({ parent: "" }, 1, context)).items[0]!.workspace;
@@ -263,10 +485,7 @@ async function p4Side(telemetry: TelemetryContext): Promise<BenchSide> {
 		boardPlugin: BOARD_PLUGIN,
 		pi,
 		space: (name, parent, by) =>
-			s.make(
-				{ kind: "things.workspace", familyMember: "things.plain", workspace: parent, name, input: {}, by },
-				context,
-			),
+			s.makeWorkspace({ kind: "things.plain", workspace: parent, name, input: {}, by }, context),
 		board: (workspace, by) => s.make({ kind: Board.name, name: "t", workspace, input: {}, by }, context),
 		person: (name, madeBy) => s.createPerson({ name, madeBy }, context),
 		group: (name, managedBy, outside) => s.makeGroup({ name, managedBy, outside }, context),
@@ -304,6 +523,11 @@ async function p4Side(telemetry: TelemetryContext): Promise<BenchSide> {
 			const devices = [...plugins, DEVICES, { ...REMOTE, facet }, TWIN];
 			const report = await host.reload(devices, context);
 			// The things plugin stays: its store's reference `s` too (a new one per reload would be kept by the bench).
+			if (report.failed.length > 0) throw new Error("the reload failed", { cause: report.failed[0]!.error });
+		},
+		area: async (installed) => {
+			const report = await host.reload([...plugins, { name: "bench-area", facet: areaFacetOf(installed) }], context);
+			// The things plugin stays, and so does `s` (as for the devices).
 			if (report.failed.length > 0) throw new Error("the reload failed", { cause: report.failed[0]!.error });
 		},
 		close: async () => {
@@ -411,7 +635,7 @@ async function measure(which: SideName, recording: "none" | "recorded"): Promise
 	const clients: Host<P4Principal>[] = [];
 	for (const { principal } of holders) clients.push(await clientOf(server, principal));
 	const contract = which === "p4-baseline" ? Bare.contract : side.contract;
-	const result: Record<string, number> = {};
+	const result: Samples = {};
 	const before = await heap();
 	const reads = counted("things.access.reads");
 	const t0 = performance.now();
@@ -438,12 +662,24 @@ async function measure(which: SideName, recording: "none" | "recorded"): Promise
 	if (which !== "p4-baseline")
 		Object.assign(result, await changes(side, contract, held, piThings, sessions, persons, counted));
 	if (which !== "p4-baseline") Object.assign(result, await people(side, groups, sessions, held, counted));
+	// The implementing kind's rows are heap and times only: never with the recorder, which keeps a record per add (the
+	// 400 uninstalls and reinstalls rebuild 100 holders each, a false leak of gigabytes there).
+	if (side.devices !== undefined && recorder === undefined) {
+		Object.assign(result, await implementingHolds(side, side.devices, sessions));
+		Object.assign(result, await kindReinstall(side, side.devices, sessions));
+	}
 	for (const { ref } of held) ref.release();
 	for (const client of clients) await client.close(context);
 	await side.close();
 	result.factsBytesPerThing = factsBytesPerThing;
 	// Counted work exists only in a recorded run: a no-op run prints none of it.
-	console.log(JSON.stringify(Object.fromEntries(Object.entries(result).filter(([, value]) => !Number.isNaN(value)))));
+	console.log(
+		JSON.stringify(
+			Object.fromEntries(
+				Object.entries(result).filter(([, value]) => ![value].flat().some((each) => Number.isNaN(each))),
+			),
+		),
+	);
 }
 
 /** The facts map's heap per thing: 2,004 entries (S2's links in P's index), against nothing. */
@@ -453,16 +689,7 @@ async function factsBytes(): Promise<number> {
 	// As a workspace's read hands them over: a fresh map of new facts objects, garbage once adopted.
 	facts.adopt(
 		new Map(
-			Array.from({ length: 2004 }, (_, i) => [
-				`${i}`.padStart(36, "0"),
-				{
-					name: `thing ${i}`,
-					familyMember: Board.name,
-					memberVersion: 1,
-					memberFingerprint: Board.contract.fingerprint,
-					linkCount: 1,
-				},
-			]),
+			Array.from({ length: 2004 }, (_, i) => [`${i}`.padStart(36, "0"), { name: `thing ${i}`, implements: "" }]),
 		),
 	);
 	const after = await heap();
@@ -480,7 +707,7 @@ async function changes(
 	sessions: readonly { id: string; things: string[] }[],
 	persons: readonly string[],
 	counted: (name: string) => number,
-): Promise<Record<string, number>> {
+): Promise<Samples> {
 	const plugin: Source = { kind: "plugin", plugin: side.boardPlugin };
 	const { pi } = side;
 	const timed = async (
@@ -504,7 +731,7 @@ async function changes(
 		Object.fromEntries(
 			Object.keys(runs[0]!).map((key) => [
 				`${prefix}${key[0]!.toUpperCase()}${key.slice(1)}Ms`,
-				summary(runs.map((run) => run[key]!)).median,
+				runs.map((run) => run[key]!),
 			]),
 		);
 	const target = piThings[0]!;
@@ -586,22 +813,19 @@ async function changes(
 		await side.deleteEverythingFrom(share);
 		cleanups.push(performance.now() - d0);
 	}
-	const result: Record<string, number> = {
+	const result: Samples = {
 		rootHolders: affected.length,
 		...medians("root", roots),
 		...medians("leaf", leaves),
-		workerQuestionMs: summary(questions).median,
-		workerHoldsMs: summary(starts).median,
-		madeWorkspaceMs: summary(made).median,
-		removalCutMs: summary(cuts).median,
-		cleanup50Ms: summary(cleanups).median,
+		workerQuestionMs: questions,
+		workerHoldsMs: starts,
+		madeWorkspaceMs: made,
+		removalCutMs: cuts,
+		cleanup50Ms: cleanups,
 	};
 	if (side.rename !== undefined && side.link !== undefined)
 		Object.assign(result, await renameAndLink(side, contract, sessions, counted));
-	if (side.devices !== undefined) {
-		Object.assign(result, await familyHolds(side, side.devices, sessions));
-		Object.assign(result, await memberReinstall(side, side.devices, sessions));
-	}
+	if (side.area !== undefined) Object.assign(result, await workspaceRows(side, side.area, sessions, persons, counted));
 	return result;
 }
 
@@ -616,7 +840,7 @@ async function people(
 	sessions: readonly { id: string; things: string[] }[],
 	held: readonly { principal: P4Principal; thing: string; ref: Reference<typeof Board.contract> }[],
 	counted: (name: string) => number,
-): Promise<Record<string, number>> {
+): Promise<Samples> {
 	const { pi } = side;
 	const pia = await side.person("Pia", BY);
 	await side.putParty(pi, { kind: "person", person: pia }, BY);
@@ -629,7 +853,7 @@ async function people(
 			offered = await side.picker(pi, person);
 			times.push(performance.now() - t0);
 		}
-		return { ms: summary(times).median, offered };
+		return { ms: times, offered };
 	};
 	const person = await pickers(pia);
 	const owners = await pickers(owner);
@@ -704,7 +928,7 @@ async function people(
  * A member added to a group of 1,000 while its owner's page has every member loaded: the time until the page has the
  * new row (medians of 10).
  */
-async function bigGroup(side: BenchSide): Promise<Record<string, number>> {
+async function bigGroup(side: BenchSide): Promise<Samples> {
 	const group = await side.group("big", { kind: "people" }, false);
 	for (let i = 0; i < 1000; i++) await side.addToGroup(group, await side.person(`member ${i}`, BY), BY);
 	const owner = await side.owner();
@@ -727,7 +951,7 @@ async function bigGroup(side: BenchSide): Promise<Record<string, number>> {
 	await watch.stop();
 	ref.release();
 	await client.close(context);
-	return { memberAddedMs: summary(times).median, memberAddedLoaded: loaded };
+	return { memberAddedMs: times, memberAddedLoaded: loaded };
 }
 
 /**
@@ -739,7 +963,7 @@ async function leafCommits(
 	leaf: { id: string; things: string[] },
 	held: readonly { principal: P4Principal; thing: string; ref: Reference<typeof Board.contract> }[],
 	counted: (name: string) => number,
-): Promise<{ ms: number; reads: number; rows: number }> {
+): Promise<{ ms: number[]; reads: number; rows: number }> {
 	const holder = held.find(({ principal, thing }) => principal.kind === "worker" && thing === leaf.things[0])?.ref;
 	const plugin: Source = { kind: "plugin", plugin: side.boardPlugin };
 	const lasts: number[] = [];
@@ -766,33 +990,26 @@ async function leafCommits(
 		lasts.push(performance.now() - t0);
 	}
 	return {
-		ms: summary(lasts).median,
+		ms: lasts,
 		reads: (counted("things.access.reads") - reads) / 10,
 		rows: (counted("things.access.rows") - rows) / 10,
 	};
 }
 
 /**
- * The heap per holder of a family's thing (p4, ERNDL-1245): 1,000 session agents hold one remote device (Work: its
- * status and name), then, released, the same of the device family's plain twin; each against the heap before it, after
- * a round of each to warm up.
+ * The heap per holder of a kind implementing an interface (p4, ERNDL-1346): 1,000 session agents hold one remote
+ * device (Work: its status and name), then, released, the same of its plain twin; each against the heap before it,
+ * after a round of each to warm up.
  */
-async function familyHolds(
+async function implementingHolds(
 	side: BenchSide,
 	devices: NonNullable<BenchSide["devices"]>,
 	sessions: readonly { id: string }[],
-): Promise<Record<string, number>> {
+): Promise<Samples> {
 	await devices("installed");
 	const store = await side.host.get(ThingsStore, {}, context);
 	const box = await store.make(
-		{
-			kind: Device.name,
-			familyMember: "test.remote",
-			name: "box",
-			workspace: side.pi,
-			input: { config: { host: "box" } },
-			by: BY,
-		},
+		{ kind: Remote.name, name: "box", workspace: side.pi, input: { address: { host: "box" } }, by: BY },
 		context,
 	);
 	const twin = await store.make(
@@ -804,7 +1021,7 @@ async function familyHolds(
 	const perHolder = async (contract: Contract, thing: string) => {
 		const release = Promise.withResolvers<void>();
 		const roots: Promise<unknown>[] = [];
-		// The test family records each build (`DEVICE_BUILDS`), the twin nothing: neither endpoint counts the record.
+		// The remote device records each build (`DEVICE_BUILDS`), the twin nothing: neither endpoint counts the record.
 		DEVICE_BUILDS.length = 0;
 		const before = await heap();
 		for (const { id } of sessions.slice(0, 1000)) {
@@ -812,12 +1029,12 @@ async function familyHolds(
 			roots.push(
 				side.host.root(
 					async (ctx) => {
-						const ref: Reference<typeof Device.contract> = (await ctx.get(contract, {
+						const ref: Reference<typeof Remote.contract> = (await ctx.get(contract, {
 							workspace: id,
 							thing,
 						} as ParamsOf<Contract>)) as never;
 						await until(ref.status, (status) => status === "ready", ctx);
-						if (ref.config !== undefined) throw new Error("a Work holder built the config");
+						if (ref.address !== undefined) throw new Error("a Work holder got the address");
 						ready.resolve();
 						await release.promise;
 					},
@@ -835,41 +1052,173 @@ async function familyHolds(
 	};
 	// Warmed first, each kind once: a process's first holds of a kind compile and size what later holds reuse, so the
 	// kind measured first would pay for both.
-	await perHolder(Device.contract, box);
+	await perHolder(Remote.contract, box);
 	await perHolder(DeviceTwin.contract, twin);
-	const familyHoldKiB = await perHolder(Device.contract, box);
+	const implementingHoldKiB = await perHolder(Remote.contract, box);
 	const twinHoldKiB = await perHolder(DeviceTwin.contract, twin);
-	return { familyHoldKiB, twinHoldKiB, familyHoldOverTwinKiB: familyHoldKiB - twinHoldKiB };
+	return { implementingHoldKiB, twinHoldKiB, implementingHoldOverTwinKiB: implementingHoldKiB - twinHoldKiB };
 }
 
 /**
- * A family member uninstalled and reinstalled (p4, ERNDL-1245): 100 session agents hold a remote device (the member
- * that goes) and 100 the local one (another member): the time until the last remote holder sees it unavailable, then
- * ready again; the re-admissions each way (each remote holder once, no local one); the heap over 100 more rounds
- * (after 100 to warm up), beside 100 pairs of plain reloads of the member's plugin (installed throughout).
+ * The workspace kinds' rows (p4, ERNDL-1246), medians: a new session (a leaf kind with its agent party whose `made`
+ * makes one board) to its commit and to `made` done; a team with 400 sessions below archived and restored, to the
+ * commit and to the last of 100 session workers' `Workspace` holds seeing it (`info.archived`), with the objects
+ * built meanwhile (none: archived decides no access); `Things.archivedOf` over the 2,000 sessions, cold and warm;
+ * the own answer (with `info.app`'s walk up) per call at each depth; a workspace kind installed and removed with
+ * those 100 holders offered it: to the last holder's `makes`, the views asked and the objects built.
  */
-async function memberReinstall(
+async function workspaceRows(
+	side: BenchSide,
+	area: (installed: boolean) => Promise<void>,
+	sessions: readonly { id: string }[],
+	persons: readonly string[],
+	counted: (name: string) => number,
+): Promise<Samples> {
+	const store = await side.host.get(ThingsStore, {}, context);
+	const project = await side.parentOf(sessions[0]!.id);
+	const team = await side.parentOf(project);
+	const org = await side.parentOf(team);
+	const by: Source = { kind: "person", person: persons[0]! };
+	const commits: number[] = [];
+	const mades: number[] = [];
+	for (let round = 0; round < 20; round++) {
+		const t0 = performance.now();
+		const id = await store.makeWorkspace(
+			{ kind: BenchSession.name, workspace: project, name: "s", input: {}, by },
+			context,
+		);
+		commits.push(performance.now() - t0);
+		await sessionMade(id).promise;
+		mades.push(performance.now() - t0);
+		sessionsMade.delete(id);
+		await side.removeWorkspace(id);
+	}
+	// 100 of the team's 400 sessions held by their workers, as `Workspace`, until released.
+	const release = Promise.withResolvers<void>();
+	const spaces: Reference<typeof Workspace>[] = [];
+	const roots: Promise<unknown>[] = [];
+	for (const { id } of sessions.slice(0, 400).filter((_, i) => i % 4 === 0)) {
+		const ready = Promise.withResolvers<void>();
+		roots.push(
+			side.host.root(
+				async (ctx) => {
+					spaces.push(await ctx.get(Workspace, { workspace: id }));
+					ready.resolve();
+					await release.promise;
+				},
+				context,
+				{ principal: { kind: "worker", session: id } },
+			),
+		);
+		await ready.promise;
+	}
+	const archiveCommits: number[] = [];
+	const archiveLasts: number[] = [];
+	const attempts = counted("chord.objects.attempts");
+	for (let round = 0; round < 10; round++) {
+		const archived = round % 2 === 0;
+		const t0 = performance.now();
+		await store.setArchived({ parent: org, thing: team, archived, by }, context);
+		archiveCommits.push(performance.now() - t0);
+		const kind = archived ? "above" : "no";
+		for (const space of spaces) await until(space.info, (info) => info.archived.kind === kind, context);
+		archiveLasts.push(performance.now() - t0);
+	}
+	const archiveAttempts = counted("chord.objects.attempts") - attempts;
+	const things = await side.host.get(Things, {}, context);
+	const ids = sessions.map(({ id }) => id);
+	const c0 = performance.now();
+	await things.archivedOf({ workspaces: ids }, context);
+	const archivedOfColdMs = performance.now() - c0;
+	const warm: number[] = [];
+	for (let round = 0; round < 10; round++) {
+		const w0 = performance.now();
+		await things.archivedOf({ workspaces: ids }, context);
+		warm.push(performance.now() - w0);
+	}
+	things.release();
+	// The own answer at each depth (Org 1 to a session 4), warm: `info.app` walks up the loaded path.
+	const perDepth: Samples = {};
+	for (const [depth, workspace] of [org, team, project, sessions[0]!.id].entries()) {
+		await store.answerOf({ workspace, thing: workspace, caller: "server" }, context);
+		const calls: number[] = [];
+		for (let round = 0; round < 200; round++) {
+			const a0 = performance.now();
+			await store.answerOf({ workspace, thing: workspace, caller: "server" }, context);
+			calls.push(performance.now() - a0);
+		}
+		perDepth[`ownAnswerDepth${depth + 1}Ms`] = calls;
+	}
+	// The held sessions' agents may make anything there: the workspace kind's install and removal change their `makes`.
+	await side.setTicks(
+		BY,
+		sessions
+			.slice(0, 400)
+			.filter((_, i) => i % 4 === 0)
+			.map(({ id }) => ({ workspace: id, thing: id, party: { kind: "agents" }, tick: MAKE_ANY, gives: true })),
+	);
+	const flips: number[] = [];
+	const asked = counted("things.access.asked");
+	const flipAttempts = counted("chord.objects.attempts");
+	for (let round = 0; round < 10; round++) {
+		const installed = round % 2 === 0;
+		const t0 = performance.now();
+		await area(installed);
+		for (const space of spaces) {
+			await until(space.makes, (makes) => mayMake(makes, BenchArea) === installed, context);
+		}
+		flips.push(performance.now() - t0);
+	}
+	release.resolve();
+	await Promise.all(roots);
+	store.release();
+	return {
+		newSessionCommitMs: commits,
+		newSessionMadeMs: mades,
+		archiveHolders: spaces.length,
+		archiveCommitMs: archiveCommits,
+		archiveLastMs: archiveLasts,
+		archiveAttempts,
+		archivedOf2000ColdMs: archivedOfColdMs,
+		archivedOf2000WarmMs: warm,
+		...perDepth,
+		workspaceKindFlipLastMs: flips,
+		workspaceKindFlipAsked: (counted("things.access.asked") - asked) / 10,
+		workspaceKindFlipAttempts: (counted("chord.objects.attempts") - flipAttempts) / 10,
+	};
+}
+
+/**
+ * A kind implementing an interface uninstalled and reinstalled (p4, ERNDL-1346): 100 session agents hold a remote
+ * device (the kind that goes) and 100 the local one (another kind of the interface): the time until the last remote
+ * holder loses it, then has it again; the re-admissions each way (each remote holder once, no local one); the heap
+ * over 100 more rounds (after 100 to warm up), beside 100 pairs of plain reloads of the plugin (installed throughout).
+ */
+async function kindReinstall(
 	side: BenchSide,
 	devices: NonNullable<BenchSide["devices"]>,
 	sessions: readonly { id: string }[],
-): Promise<Record<string, number>> {
+): Promise<Samples> {
 	await devices("installed");
 	const store = await side.host.get(ThingsStore, {}, context);
-	const make = (familyMember: string, input: unknown) =>
-		store.make({ kind: Device.name, familyMember, name: familyMember, workspace: side.pi, input, by: BY }, context);
-	const box = await make("test.remote", { config: { host: "box" } });
-	const here = await make("test.local", {});
+	const box = await store.make(
+		{ kind: Remote.name, name: "box", workspace: side.pi, input: { address: { host: "box" } }, by: BY },
+		context,
+	);
 	store.release();
+	const one = await side.host.get(OneThing, { kind: Local.name }, context);
+	const here = await until(one.thing, (thing) => thing !== "", context);
+	one.release();
 	const release = Promise.withResolvers<void>();
-	const remote: Reference<typeof Device.contract>[] = [];
+	const remote: Reference<typeof Remote.contract>[] = [];
 	const roots: Promise<unknown>[] = [];
 	for (const [i, { id }] of sessions.slice(0, 200).entries()) {
 		const ready = Promise.withResolvers<void>();
 		roots.push(
 			side.host.root(
 				async (ctx) => {
-					const ref = await ctx.get(Device.contract, { workspace: id, thing: i < 100 ? box : here });
-					if (i < 100) remote.push(ref);
+					if (i < 100) remote.push(await ctx.get(Remote.contract, { workspace: id, thing: box }));
+					else await ctx.get(Local.contract, { workspace: id, thing: here });
 					ready.resolve();
 					await release.promise;
 				},
@@ -884,20 +1233,19 @@ async function memberReinstall(
 		DEVICE_BUILDS.length = 0;
 		const t0 = performance.now();
 		await devices(installed ? "installed" : "uninstalled");
-		const status = installed ? "ready" : "unavailable";
-		for (const ref of remote) await until(ref.status, (now) => now === status, context);
+		for (const ref of remote) await until(ref.state, (state) => (state.kind === "live") === installed, context);
 		return { ms: performance.now() - t0, builds: [...DEVICE_BUILDS] };
 	};
 	const uninstall = await flip(false);
 	const reinstall = await flip(true);
-	const count = (builds: readonly string[], thing: string) => builds.filter((build) => build.startsWith(thing)).length;
+	const count = (builds: readonly string[], thing: string) => builds.filter((build) => build.endsWith(thing)).length;
 	// Warmed first: a process's first rounds compile, optimize and size what every later round reuses (after 20 the
 	// optimized code still landed in the measured rounds in some runs, as 9 KiB a round).
 	for (let round = 0; round < 100; round++) {
 		await flip(false);
 		await flip(true);
 	}
-	// Neither endpoint counts the test family's build record (`flip` starts it anew; the last one is cleared here).
+	// Neither endpoint counts the device kinds' build record (`flip` starts it anew; the last one is cleared here).
 	DEVICE_BUILDS.length = 0;
 	const before = await heap();
 	for (let round = 0; round < 100; round++) {
@@ -906,8 +1254,8 @@ async function memberReinstall(
 	}
 	DEVICE_BUILDS.length = 0;
 	const heapPerRoundKiB = ((await heap()) - before) / 100;
-	// What two plain reloads of the member's plugin keep by themselves (installed throughout, nobody re-admitted): the
-	// round's own cost is the difference.
+	// What two plain reloads of the plugin keep by themselves (installed throughout, nobody re-admitted): the round's
+	// own cost is the difference.
 	const reloads = await heap();
 	for (let round = 0; round < 200; round++) await devices("renewed");
 	DEVICE_BUILDS.length = 0;
@@ -915,14 +1263,14 @@ async function memberReinstall(
 	release.resolve();
 	await Promise.all(roots);
 	return {
-		memberUninstallLastMs: uninstall.ms,
-		memberUninstallRemoteBuilds: count(uninstall.builds, box),
-		memberUninstallLocalBuilds: count(uninstall.builds, here),
-		memberReinstallLastMs: reinstall.ms,
-		memberReinstallRemoteBuilds: count(reinstall.builds, box),
-		memberReinstallLocalBuilds: count(reinstall.builds, here),
-		memberRoundHeapKiB: heapPerRoundKiB,
-		memberTwoReloadsHeapKiB: heapPerTwoReloadsKiB,
+		kindUninstallLastMs: uninstall.ms,
+		kindUninstallBuilds: count(uninstall.builds, box),
+		kindUninstallOtherBuilds: count(uninstall.builds, here),
+		kindReinstallLastMs: reinstall.ms,
+		kindReinstallBuilds: count(reinstall.builds, box),
+		kindReinstallOtherBuilds: count(reinstall.builds, here),
+		kindRoundHeapKiB: heapPerRoundKiB,
+		kindTwoReloadsHeapKiB: heapPerTwoReloadsKiB,
 	};
 }
 
@@ -932,7 +1280,7 @@ async function renameAndLink(
 	contract: Contract,
 	sessions: readonly { id: string }[],
 	counted: (name: string) => number,
-): Promise<Record<string, number>> {
+): Promise<Samples> {
 	const thing = await side.board(side.pi, BY);
 	const release = Promise.withResolvers<void>();
 	const refs: Reference<typeof Board.contract>[] = [];
@@ -986,6 +1334,8 @@ async function renameAndLink(
 }
 
 // The entry, last: the declarations above are made before it runs.
-const { side, telemetry } = parseArgs({ options: { side: { type: "string" }, telemetry: { type: "string" } } }).values;
-if (side === undefined) drive();
+const { side, telemetry, app } = parseArgs({
+	options: { side: { type: "string" }, telemetry: { type: "string" }, app: { type: "string" } },
+}).values;
+if (side === undefined) await drive(app === "p3" ? "p3" : "p4");
 else await measure(side as SideName, telemetry === "recorded" ? "recorded" : "none");

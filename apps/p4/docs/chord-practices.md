@@ -37,13 +37,15 @@ session workers           one process per session: host at Session({ id }), its 
   calls finish on the old code. Server first, then workers, then clients. Base code (`src/`, the API, Chord) changes
   only with a restart: an apply answers "restart needed" with the changed files (`apps/p4/src/base-code.ts`).
   Everything a plugin keeps across a reload is in its store.
-- **The base** (`apps/p4/src/`) is only what must exist before plugins load: per host kind a bootstrap (`server.ts`:
-  the data directory's socket, `server.sock`, which is the lock and the command's channel (`local-socket.ts`); the
-  store, the host, Chord's HTTP and plugins components, the route to session workers; `worker.ts`: the session's
-  lock, store and host, connected to the server), and the registries of process values it serves (`ServerRuntime`,
-  `WorkerRuntime`). Everything else is a plugin: how a session's worker runs (`runner`), the owner's `stop` and
-  `apply` (`control`, as commands over the socket; there are no control routes over HTTP), and, with their items, who
-  someone is (`sign-in`: the sign-ins, the owner link's page and post) and the sessions (`sessions`).
+- **The base** (`apps/p4/src/`) is only what must exist before plugins load: per host kind a bootstrap (`server.ts`: the
+  data directory's socket, `server.sock`, which is the lock and the command's channel (`local-socket.ts`); the store,
+  the host, Chord's HTTP and plugins components, the route to session workers; `worker.ts`: the session's lock, store
+  and host, connected to the server), and the registries of process values it serves (`ServerRuntime`, `WorkerRuntime`).
+  Everything else is a plugin: how a session's worker runs (`runner`), the owner's `stop` and `apply` (`control`, as
+  commands over the socket; there are no control routes over HTTP; on the page the owner's `control.plugins`, which
+  follows the base's live view of plugins and applies through the base's one apply path, the command's), the things
+  layer (`things`), the agent's runtime (`harness`), the page's pane grid (`layout`) and chrome (`chrome`), and, with
+  their items, who someone is (`sign-in`: the sign-ins, the owner link's page and post) and the sessions (`sessions`).
 - **The data directory's sockets** (`local-socket.ts`): `server.sock` (the server) and `supervisor.sock` (the
   background server's supervisor) are each a lock and the command's channel: one JSON request and answer. The trust
   boundary is the OS user: the directory is 0700, so only the owner's user can make or reach a socket there, and every
@@ -85,11 +87,11 @@ What each entry point holds is target-api.md §2; what each exports today is pin
 
 | Module | What you get |
 | --- | --- |
-| `/v1` | everything of Chord's root (`remote`, `local`, `method`, the schema helpers, `defineTable`, `query`, `queries`, `defineRegistry`, `allow`, `deny`, `forbidden`, `invalid`, `ticksOf`, `TellingLink`, ...), `BACKGROUND_CONTEXT`, `Context`, `withAbortSignal`, `withCancel`, `JsonValue`, `defineFacet` typed with p4's principals, the host kinds `Server()` and `Session({ id })`, the helpers `contribute`, `withTicks`, `until(watchable, done, context)` (the first value for which `done` holds; the base, the plugins and the tests wait with it) and `reportError` (a failure nobody awaits: stderr now, telemetry with the telemetry package), `P4Principal`; pi-ai's provider types |
-| `/v1/server` | Chord's HTTP surface (`Http`, `Authenticators`, ...), `ServerRuntime` (the data directory, the machine's OS user and host name, the host, the store, the route to workers, `apply` with its `ApplyResult`, stop), `WorkerRunners` (the one runner) and `WorkerRunnerWraps` (how a plugin changes how session workers run), `SessionAgent` (what the route holds), `LinkOpened` (hooks on accepted links and plugin sockets: a sign-in that ends closes them), `ServerCommands` (what `p4` runs over the data directory's socket, for the owner's OS user: `stop`, `apply`, a sign-in plugin's `owner-link`) and `ApplyAnswer`, the worker control messages with Chord's report crossing and run comparisons, the rollout types, Chord's `processLock` and `clearStaleLock` (a session's lock), the token helpers, Chord's sync layer |
+| `/v1` | everything of Chord's root (`remote`, `local`, `method`, the schema helpers, `defineTable`, `query`, `queries`, `defineRegistry`, `allow`, `deny`, `forbidden`, `invalid`, `ticksOf`, `TellingLink`, ...), `BACKGROUND_CONTEXT`, `Context`, `withAbortSignal`, `withCancel`, `JsonValue`, `defineFacet` typed with p4's principals, the host kinds `Server()` and `Session({ id })`, the helpers `contribute`, `withTicks`, `until(watchable, done, context)` (the first value for which `done` holds; the base, the plugins and the tests wait with it) and `reportError` (a failure nobody awaits: stderr now, telemetry with the telemetry package), `P4Principal`; the built-in kinds and contracts (`NotesKind`, `Workspace`, `WhoMay`, the things layer's lists and `Locate`, the control plugin's `ControlPlugins`, the sign-in plugin's `MySignIns`); pi-ai's provider types |
+| `/v1/server` | Chord's HTTP surface (`Http`, `Authenticators`, ...), `ServerRuntime` (the data directory, the machine's OS user and host name, the host, the store, the route to workers, `apply` with its `ApplyResult` and the apply's record, the live view of plugins `plugins`, `workerReported` for a runner's reports of its workers' plugins, stop), `WorkerRunners` (the one runner) and `WorkerRunnerWraps` (how a plugin changes how session workers run), `SessionAgent` (what the route holds), `LinkOpened` (hooks on accepted links and plugin sockets: a sign-in that ends closes them), `ServerCommands` (what `p4` runs over the data directory's socket, for the owner's OS user: `stop`, `apply`, a sign-in plugin's `owner-link`) and `ApplyAnswer`, the worker control messages with Chord's report crossing and run comparisons, the rollout types, Chord's `processLock` and `clearStaleLock` (a session's lock), the token helpers, Chord's sync layer |
 | `/v1/worker` | `WorkerRuntime` (the session, the host, the store, the directory, the idle time, `close`), `WorkerBusy` (counts that keep the worker alive), Durable's and pi-ai's worker surface |
-| `/v1/web` | Chord's React bindings, `PageRoot`, `PageConnection`, the components' tokens, the route, the icons |
-| `/v1/testing` | for a plugin's `test/` folder only. `testPlugin(root, { kind: "server" } or { kind: "worker", session }, context)`: Chord's plugin tier with p4's API, kinds, modules and principals, and the base's own facet as the real host has it (`ServerRuntime` of a server that does not listen, starts no worker and applies nothing; or `WorkerRuntime` and `WorkerBusy`), each test with a temporary directory of its own, removed at `close`. `testServer({ plugins }, context)`: p4's real server on a temporary data directory with the built-in plugins and the plugins under test, workers as real processes, `client(principal, ctx)` and `token(principal)` signed in as any principal (`testing.md`, tier 3); `workerScripts(root, context)`: a root's worker scripts as a Pi builds them |
+| `/v1/web` | Chord's React bindings, `PageRoot`, `PageConnection`, the components' tokens, the route, the icons; the things layer's page side (`thingPage`, `workspacePage`, the views, the components and hooks of target-api.md §18, the page host and the view order, `useHeld`, `useSheet`, the page's holds, `signOut`), the chrome's `WorkspaceSwitcher` and `TopBarSlot`, the layout plugin's `PaneLayout` with its tree |
+| `/v1/testing` | for a plugin's `test/` folder only. `testPlugin(root, { kind: "server" } or { kind: "worker", session }, context)`: Chord's plugin tier with p4's API, kinds, modules and principals, and the base's own facet as the real host has it (`ServerRuntime` of a server that does not listen, starts no worker and applies nothing; or `WorkerRuntime` and `WorkerBusy`), each test with a temporary directory of its own, removed at `close`. `testServer({ plugins }, context)`: p4's real server on a temporary data directory with the built-in plugins and the plugins under test, workers as real processes, `client(principal, ctx)` and `token(principal)` signed in as any principal (`testing.md`, tier 3); `workerScripts(root, context)`: a root's worker scripts as a Pi builds them; `openPage({ plugins, as, viewport }, context)`: a page test's server and headless browser signed in as a person, with the driver `Browser`, `PHONE`, `DESKTOP`, `BROWSER_SKIP` and `SHOTS` (`testing.md`, "UI tests") |
 
 Principals are identity only: `{ kind: "person", id, name }`, `{ kind: "worker", session }`, `{ kind: "server" }`. The
 owner is a person too, the one whose row says so (decision "The owner is a person"). What a person may do, being the
@@ -157,7 +159,7 @@ export const SessionsStore = local("sessions.store", { version: 2, params: {}, m
 ```ts
 const RowsV1 = defineTable("sessions.sessions", { version: 1, columns: { id: …, environment: str(), … }, key: ["id"],
 	indexes: { working: ["state", "archivedAt"] } });                     // one index per query's order
-// A changed definition is a new version: stored rows migrate (p3-base's data survives updates), never edited in place.
+// A changed definition is a new version: stored rows migrate (a lasting deploy's data survives updates), never edited.
 const Rows = evolveTable(RowsV1, (t) => t.rename("environment", "machine"));
 
 host.serve(SessionsStore, (_params, self) => {
@@ -219,18 +221,30 @@ contract's names) is not in p4's API: `thingServer` replaces that pattern; never
 - Hot details (tokens streaming, progress, timers) never reach a table a list reads. A session's row holds
   transitions only.
 - Counts read every row they pass: `self.count` only where a key or an index bounds it; lists use `more`.
+- **Cached tables** (Chord's `self.cache`, design §10 "Cached tables"): only for the small metadata tables a rule over
+  several tables reads synchronously (the things layer's workspaces, links, members, ticks). Start with SQL (a named
+  query) for anything one table's condition decides. A cache holds every row in memory: ids, paths, flags, never content
+  (no `json(...)` column unless listed). Its indexes are `byEq` and `byPrefix` declarations over the row's own columns
+  (a prefix within a party: `byPrefix("pathText", { eq: ["partyKey"] })`), each with the table index it mirrors in the
+  table's `indexes` (Chord refuses one without). Writes report nothing: no touched sets, no re-reads by hand; the commit
+  step keeps the cache current. Ordered rows (`ordered(...).rows`) are read at once, never kept. Another plugin reads
+  them through a `cached` member whose `cachedFacts` declare each cache's row, key and the indexes it may read.
+- **A write allowed by a rule is checked in its commit:** `tx.check((read) => …)` over the caches (an own one with
+  `read(cache)`, another plugin's through its `cached` member, `read(ref.facts)`), before the writes; throw the plugin's
+  own refusal. Checks are synchronous: no `await` inside one. No queue of the plugin's own around such writes (p4's
+  `commitIf` goes when the things layer adopts it).
 - A table's definition (columns, key, indexes) is part of its version: changing it means a new version and a migration.
   Chord refuses to open a version recorded with another definition ("a history edited in place"). Until p4's first
-  deploy (p3-base switching from p3 to p4, once p4 can sign in and show its chrome) p4's tables and contracts change in
-  place at version 1 and stored data may be wiped (decision 144). From that deploy stored data survives updates
-  (decision 125): no data directory is deleted for a new build, and nothing is changed in place, however small the
-  change and however short the old shape was on main. Every changed stored definition then comes with its migration and
-  a test of it: `evolveTable` to a new version for a table (p3's `apps/p3/plugins/sessions/store.ts`, `RowsV2`),
-  `migrate(old, from)` for a `json` column (`apps/p3/plugins/sessions/defaults.ts`) and for a document
-  (`packages/chord/src/documents/README.md`). A contract whose members change bumps its `version`: that is the wire's
-  version, nothing stored migrates with it. The migrations are collapsed once before the first release ([ERNDL-1192 A
-  clean first release: collapse migrations and reset stored versions to
-  1](https://linear.app/earendil/issue/ERNDL-1192)).
+  lasting deploy (the team's own p4; p4.mariozechner.at, where every landing deploys, is an ephemeral test instance
+  whose data is wiped whenever that is simpler) p4's tables and contracts change in place at version 1 and stored data
+  may be wiped (decision 144). From that deploy stored data survives updates (decision 125): no data directory is
+  deleted for a new build, and nothing is changed in place, however small the change and however short the old shape was
+  on main. Every changed stored definition then comes with its migration and a test of it: `evolveTable` to a new
+  version for a table (p3's `apps/p3/plugins/sessions/store.ts`, `RowsV2`), `migrate(old, from)` for a `json` column
+  (`apps/p3/plugins/sessions/defaults.ts`) and for a document (`packages/chord/src/documents/README.md`). A contract
+  whose members change bumps its `version`: that is the wire's version, nothing stored migrates with it. The migrations
+  are collapsed once before the first release ([ERNDL-1192 A clean first release: collapse migrations and reset stored
+  versions to 1](https://linear.app/earendil/issue/ERNDL-1192)).
 
 **Lists**
 - A list member is `listOf(Row)` (`{ rows, moreAfter }`), and a `self.list` value backs only such a member (Chord
@@ -384,4 +398,4 @@ are target-api §2 to §6, the kind in `contract.ts`, `thingServer`, `thingHarne
 | Tests named after review rounds ("round 3", "Astra's repro") | name the case after the rule it pins; the reviewer and round go in a comment beside it |
 | A helper copied into the next plugin instead of shared (`useAction` and `failureText` word for word in two views; `person`, `holding`, `refused` in each kind's tests) | move it where both can import it in the change that needs the second copy: `apps/p3/plugins/things/test/kind-server.ts` for tests, `useErrorText` of `apps/p3/plugins/things/contract.web.tsx` for a failure's text (p3's) |
 | A plugin's or a kind's name written out as a string where it is compared (`by.plugin === "@earendil-works/p3-prompt"`, `"sessions.session"` written out in two other plugins beside its owner's `SESSION_KIND`) | import the owner's contract constant (`MACHINE_KIND`), or pass the data instead of asking who called (a `create.input`, a registry entry's `plugin`) |
-| A table's definition changed in place (a column added to a version that was already on main): Chord refused to open the stores written by the build before, and a running Pi's update broke | never in place once a Pi runs on it (for p4: from its first deploy, p3-base switching to p4; before it a version-1 table changes in place): `evolveTable` to a new version with a migration and its test, in the same commit; a contract whose members change bumps its `version` (decision 125) |
+| A table's definition changed in place (a column added to a version that was already on main): Chord refused to open the stores written by the build before, and a running Pi's update broke | never in place once a Pi runs on it (for p4: from its first lasting deploy, the team's own, not the ephemeral p4.mariozechner.at; before it a version-1 table changes in place): `evolveTable` to a new version with a migration and its test, in the same commit; a contract whose members change bumps its `version` (decision 125) |

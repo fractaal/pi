@@ -1,191 +1,239 @@
-// The make path (target §4, §8; main's create path renamed): what `makeThing` and a kind's one thing go through. The
-// input is checked against the registered kind's (or family member's) `input`, a trust boundary; a new id; `making`
-// runs, the family's then the family member's (a throw makes nothing; a workspace family member's gets the new
-// workspace and its parent; an answer's `view` becomes the thing's Opens with); then one commit writes the thing (a
-// workspace: its line; its first config, the input's `config` or `{}`, target §7), its link, the default ticks but
-// those `without` names, and the maker's rows (decision 90).
-// When a `making` throws or the commit is refused, the `deleted` of each part whose `making` started (the one that
-// threw included) runs as the lifecycle's `things.retire` job (`undo`, started under the store's own context, so a
-// cancelled call still clears what it prepared), in the reverse order. `made`, pending makes and the
-// rechecks after `making` are ERNDL-1246's.
+// The make path (target §4, §8): what `makeThing`, `Workspace.makeThing`, `Workspace.makeWorkspace` and a kind's one
+// thing go through. A make is of a thing kind or of a workspace kind, each looked up in its own registry (`ThingKinds`,
+// `WorkspaceKinds`), its hooks contribution taken with it: the registration the whole make keeps to. The input is
+// checked against the registered kind's `input`, a trust boundary; for a caller over the wire, the kind it asks for is
+// checked against its `makes` before anything is written; a new id; the make is written down (`pending-makes.ts`, phase
+// `making`) when the kind has a `making` hook; `making` runs if the registration is still the one the input was checked
+// by (a throw makes nothing; a workspace kind's gets the new workspace and its parent, and may answer its resolved
+// input, `showsThings` and its view; a workspace kind that declares a resolved input and gets none from `making` is
+// refused unless the input fits it; an answer's `view` becomes the thing's Opens with); then one commit writes the
+// thing or the workspace's line, its link, the default ticks but those `without` names, the maker's rows (decision 90),
+// and the pending make as committed. The commit is checked first: for a caller over the wire, that `makes` still offers
+// the kind there (so presence and Make still hold); for every caller, that the kind's registration is still that one
+// (an uninstall, a reinstall or a reload of its plugin refuses it; another plugin's reload doesn't), and the tree's
+// rules (the parent and every workspace above it there, a leaf holds no workspaces, `madeIn`, one nearest-stacking
+// thing per workspace). When `making` throws or the commit is refused, the kind's `deleted` runs as the lifecycle's
+// `things.retire` job (started under the store's own context, so a cancelled call still clears what it prepared); a
+// make refused before `making` started clears nothing. After the commit `made` runs, retried until it succeeds
+// (`pending-makes.ts`).
 
-import { type Ctx, invalid, type P4Principal, type Schema, type TableItem, type Tx } from "@earendil-works/p4/v1";
+import {
+	type Ctx,
+	forbidden,
+	invalid,
+	type P4Principal,
+	type Schema,
+	type TableItem,
+	type Tx,
+} from "@earendil-works/p4/v1";
 import { checkValue } from "@earendil-works/p4/v1/server";
-import type { ThingHook } from "./contract.server.ts";
-import { type Source, WORKSPACE_KIND } from "./contract.ts";
-import { type Declared, declaredOf, type FamilyMembersTable } from "./family.ts";
-import type { ServerHooks } from "./hooks.ts";
+import type { KindHook } from "./contract.server.ts";
+import type { Caller, Source } from "./contract.ts";
+import type { Making, WorkspaceMakingAnswer } from "./hooks.ts";
 import type { KindInfo } from "./kind.ts";
-import type { HookPart, RetireArgs } from "./lifecycle.ts";
+import { type Makes, mayMake } from "./makes.ts";
+import { messages } from "./messages.ts";
+import { hookArgsOf, type PendingMake, type PendingMakesRun } from "./pending-makes.ts";
+import type { Checked } from "./store.ts";
 import type { Changes } from "./tables.ts";
 import type { Made, TreeWrites } from "./tree.ts";
-import type { Without, WorkspaceMemberData } from "./workspace.ts";
+import type { Without, WorkspaceKindInfo } from "./workspace.ts";
 
-/** What the make path needs of the store: the registries now, one write, the tree's writes, the lifecycle's undo. */
+/**
+ * What the make path needs of the store: the registries now, one write (checked first in the same operation of the
+ * index, when given), the tree's writes and the pending makes.
+ */
 export type MakeStore = {
 	kinds(): ReadonlyMap<string, TableItem<KindInfo>>;
-	familyMembers(): FamilyMembersTable;
-	hooks(): ReadonlyMap<string, TableItem<ThingHook>>;
-	write<R>(fn: (tx: Tx, changes: Changes) => Promise<R>, ctx: Ctx<P4Principal>): Promise<R>;
+	workspaceKinds(): ReadonlyMap<string, TableItem<WorkspaceKindInfo>>;
+	hooks(): ReadonlyMap<string, TableItem<KindHook>>;
+	write<R>(fn: (tx: Tx, changes: Changes) => Promise<R>, ctx: Ctx<P4Principal>, checked?: Checked<R>): Promise<R>;
+	/** What `caller` may make in `workspace` now (one question of the access index, not live). */
+	makes(workspace: string, caller: Caller, ctx: Ctx<P4Principal>): Promise<Makes>;
 	readonly tree: TreeWrites;
-	/** Starts the delete of a thing that does not stand, under the store's own context (the request may be cancelled). */
-	undo(row: RetireArgs): Promise<void>;
+	readonly pending: PendingMakesRun;
 };
 
-/** What a make is asked for (target §8's `makeThing`, with names). */
+/**
+ * What a make is asked for (target §8's `makeThing` and `makeWorkspace`, with names): a thing of a thing kind, or a
+ * workspace of a workspace kind (`of`); `caller` when it comes over the wire (`Workspace.makeThing`,
+ * `Workspace.makeWorkspace`): only a kind the caller's `makes` offers there at the commit is made.
+ */
 export type MakeRequest = {
+	readonly of: "thing" | "workspace";
 	readonly kind: string;
-	readonly familyMember?: string;
 	readonly workspace: string;
 	readonly name: string;
 	readonly input: unknown;
 	readonly by: Source;
 	readonly without?: Without;
+	readonly caller?: Caller;
 };
 
 /**
- * What every family member declares that the make path reads: its version, its input's schema, and its config's schema
- * (a `defineThingFamily` member's; a workspace member and a `defineThing` kind declare none).
+ * The kind a make is of, as the make path resolves it: a thing kind's data, or a workspace kind's (with the schema of
+ * the input its `making` resolves), its registration (its registry entry: compared at the commit) and its plugin.
  */
-type MemberData = { readonly version: number; readonly input: Schema; readonly config?: Schema };
-
-/** One family member of a kind, as the make path resolves it: its name, data, declaration and server hooks. */
-type Member = {
-	readonly name: string;
-	readonly data: MemberData;
-	readonly declared: Declared;
-	readonly hooks: ServerHooks<unknown> | undefined;
-};
+export type MakeTarget =
+	| { readonly of: "thing"; readonly info: KindInfo; readonly input: Schema; readonly plugin: string }
+	| {
+			readonly of: "workspace";
+			readonly info: WorkspaceKindInfo;
+			readonly input: Schema;
+			readonly resolved: Schema | undefined;
+			readonly plugin: string;
+	  };
 
 /**
- * Makes the thing `request` asks for (the file's head); `commit` writes it (the tree's `make`/`makeWorkspace`, or the
- * one thing's `makeOne`) and answers the id that stands. Answers it.
+ * Makes what `request` asks for (the file's head); `commit` writes it (the tree's `make`/`makeWorkspace`, or the one
+ * thing's `makeOne`) and answers the id that stands. Answers it.
  */
 export async function make(
 	store: MakeStore,
 	request: MakeRequest,
 	ctx: Ctx<P4Principal>,
-	commit: (tx: Tx, changes: Changes, made: Made, data: unknown) => Promise<string> = (tx, changes, made, data) =>
-		committed(store.tree, tx, changes, made, data),
+	commit: (tx: Tx, changes: Changes, made: Made, target: MakeTarget) => Promise<string> = (
+		tx,
+		changes,
+		made,
+		target,
+	) => committed(store.tree, tx, changes, made, target),
 ): Promise<string> {
-	// The kind and its family member as their plugins registered them: one generation, read before the first wait.
-	const info = store.kinds().get(request.kind)?.value;
-	if (info === undefined) throw invalid("args", `things: no kind ${request.kind}`);
-	const member = memberOf(store, info, request.familyMember);
-	// A trust boundary of the kind's: its input is checked against the schema it (or its family member) declared.
-	const failed = checkValue(member.data.input, request.input);
-	if (failed !== undefined) throw invalid("args", `things: input of ${member.name}: ${failed}`);
-	const config = firstConfig(member.name, member.data, request.input);
+	// The kind as its plugin registered it, read before the first wait: its data (`target`) and its hooks contribution,
+	// the registration the make keeps to (a kind's data and hooks come from one contributor, so a reload or an
+	// uninstall replaces the contribution; another plugin's reload leaves it, as `one.ts` keys).
+	const target = targetOf(store, request);
+	const hooks = store.hooks().get(request.kind)?.value;
+	// A trust boundary of the kind's: its input is checked against the schema it declared.
+	const failed = checkValue(target.input, request.input);
+	if (failed !== undefined) throw invalid("args", `things: input of ${request.kind}: ${failed}`);
+	const wire = request.caller === undefined || request.caller.kind === "server" ? undefined : request.caller;
+	// The kind is checked before anything is written or prepared, and again in the commit (target §8).
+	if (wire !== undefined && !mayMake(await store.makes(request.workspace, wire, ctx), { name: request.kind })) {
+		throw mayNotMake(request);
+	}
 	const thing = crypto.randomUUID();
-	// A workspace family member is made under its parent: its `making` gets the new workspace and the parent (target
-	// §8).
-	const making =
-		request.kind === WORKSPACE_KIND
-			? {
-					thing,
-					workspace: thing,
-					parent: request.workspace,
-					input: request.input,
-					by: request.by,
-					familyMember: member.name,
-				}
-			: { thing, workspace: request.workspace, input: request.input, by: request.by, familyMember: member.name };
-	const parts: readonly { readonly part: HookPart; readonly hooks: ServerHooks<unknown> | undefined }[] = [
-		{ part: "kind", hooks: store.hooks().get(request.kind)?.value },
-		{ part: "member", hooks: member.hooks },
-	];
-	// The parts whose `making` started, the one that threw included: only theirs prepared anything to clear.
-	const started: HookPart[] = [];
-	const undo = () =>
-		store.undo({
-			thing,
-			kind: request.kind,
-			familyMember: member.name,
-			memberVersion: member.declared.version,
-			memberFingerprint: member.declared.fingerprint,
-			parts: started,
-		});
-	try {
-		let view = "";
-		for (const { part, hooks } of parts) {
-			if (hooks?.making === undefined) continue;
-			started.push(part);
-			// The family member's answer comes last: its view wins over the family's.
-			const answer = await hooks.making(making, ctx);
-			if (answer?.view !== undefined) view = answer.view;
+	const pending: PendingMake = { thing, workspace: request.workspace, kind: request.kind, of: request.of };
+	// The jobs a make needs, only where the kind has the hook: a crash's cleanup, and the `made` after the commit.
+	if (hooks?.making !== undefined) await store.pending.begin(pending, ctx);
+	// Whether its `making` started: only then did it prepare anything to clear.
+	let started = false;
+	// A registration that changed since the input was checked refuses the make: right before `making` starts (nothing
+	// to clear: no `deleted`), and in the commit (what `making` prepared is cleared).
+	const unchanged = () => {
+		if (store.hooks().get(request.kind)?.value !== hooks) {
+			throw invalid("args", `things: ${request.kind} changed while it was made`, {
+				message: messages.message("makeRefused"),
+			});
 		}
+	};
+	const undo = () =>
+		started ? store.pending.undo({ thing, kind: request.kind }) : Promise.resolve(store.pending.settled(thing));
+	try {
+		let answered: WorkspaceMakingAnswer<unknown> | undefined;
+		if (hooks?.making !== undefined) {
+			unchanged();
+			started = true;
+			// The registry keeps a kind's hooks without its type: a workspace kind's `making` answers the wider
+			// `WorkspaceMakingAnswer`, any other the `MakingAnswer` it contains.
+			const args = hookArgsOf(pending, request.input, request.by) as Making<unknown>;
+			answered = (await hooks.making(args, ctx)) ?? undefined;
+		}
+		const answer = prepared(answered, target, request.input);
 		const made: Made = {
 			...request,
 			thing,
-			familyMember: member.name,
-			version: member.declared.version,
-			fingerprint: member.declared.fingerprint,
-			config,
 			without: request.without,
-			view,
+			view: answer.view,
+			showsThings: answer.showsThings,
+			plugin: target.plugin,
 		};
-		const stands = await store.write((tx, changes) => commit(tx, changes, made, member.data), ctx);
+		const stands = await store.write(
+			async (tx, changes) => {
+				unchanged();
+				const id = await commit(tx, changes, made, target);
+				if (id === thing && hooks?.made !== undefined) store.pending.commit(tx, pending, answer.input, request.by);
+				return id;
+			},
+			ctx,
+			wire === undefined ? undefined : offered(request, wire, ctx),
+		);
 		// Another one thing won meanwhile: what `making` prepared for this id is cleared.
-		if (stands !== thing && started.length > 0) await undo();
+		if (stands !== thing) await undo();
+		else store.pending.settled(thing);
 		return stands;
 	} catch (error) {
-		if (started.length > 0) await undo();
+		await undo();
 		throw error;
 	}
 }
 
+/** What `making` answered: the resolved input, the view and whether things from above show. */
+type Prepared = { readonly input: unknown; readonly view: string; readonly showsThings: boolean | undefined };
+
 /**
- * A new thing's first config (target §7): its input's `config`, a field reserved for it (`null` too, when its schema
- * takes it), else `{}`; checked against the member's config schema (a trust boundary, before any `making` runs: a
- * declaration makes the field the config schema itself, and the server installs no member whose schema refuses `{}`,
- * so a refusal here is a member declared outside those rules). A member without a config (a workspace's, a
- * `defineThing` kind's) starts with `{}`.
+ * `making`'s `answer` (none: no `making`, or it answered nothing) as the commit takes it, for `target` made with
+ * `input` (as checked). A workspace kind that declares a `resolved` input gets the input as checked only if it fits
+ * that schema (`making` answered none): `made` must get what the declaration says (target §8). A resolution of `null`
+ * stands as `null`.
  */
-function firstConfig(name: string, data: MemberData, input: unknown): unknown {
-	if (data.config === undefined) return {};
-	// The input is checked against the member's input schema: an object (`checkFamilyMember`), `config` its own field.
-	const config = Object.hasOwn(input as object, "config") ? (input as { readonly config: unknown }).config : {};
-	const failed = checkValue(data.config, config);
-	if (failed !== undefined) throw invalid("args", `things: config of ${name}: ${failed}`);
-	return config;
+function prepared(answer: WorkspaceMakingAnswer<unknown>, target: MakeTarget, input: unknown): Prepared {
+	const resolved = answer?.input;
+	if (resolved === undefined && target.of === "workspace" && target.resolved !== undefined) {
+		const unresolved = checkValue(target.resolved, input);
+		if (unresolved !== undefined) {
+			throw invalid("args", `things: ${target.info.name}'s making resolved no input: ${unresolved}`);
+		}
+	}
+	return {
+		input: resolved === undefined ? input : resolved,
+		view: answer?.view ?? "",
+		showsThings: answer?.showsThings,
+	};
 }
 
-/** The tree's write of `made`: a workspace family member's line, or any other thing's link. */
-async function committed(tree: TreeWrites, tx: Tx, changes: Changes, made: Made, data: unknown): Promise<string> {
-	if (made.kind === WORKSPACE_KIND) {
-		// The workspace family's members are declared with its helper (`workspace.ts`), so their data is a member's.
-		await tree.makeWorkspace(tx, changes, made, data as WorkspaceMemberData);
-	} else await tree.make(tx, changes, made);
+/** The refusal of a make `makes` doesn't offer (target §8): `forbidden`, `mayNotMake`. */
+function mayNotMake(request: MakeRequest): Error {
+	return forbidden(`things: no Make for ${request.kind} in ${request.workspace}`, {
+		message: messages.message("mayNotMake"),
+	});
+}
+
+/**
+ * The commit's check for a caller over the wire (target §8): `makes` offers them the kind in the workspace now, asked
+ * in the same operation as the write; refused with `mayNotMake`.
+ */
+function offered(request: MakeRequest, caller: Caller, ctx: Ctx<P4Principal>): Checked<string> {
+	return {
+		allowed: async (asks) => {
+			const makes = (await asks.answer(request.workspace, request.workspace, caller, ctx))?.makes ?? [];
+			return mayMake(makes, { name: request.kind });
+		},
+		refused: () => {
+			throw mayNotMake(request);
+		},
+	};
+}
+
+/** The tree's write of `made`: a workspace kind's line, or a thing kind's thing and link. */
+async function committed(tree: TreeWrites, tx: Tx, changes: Changes, made: Made, target: MakeTarget): Promise<string> {
+	if (target.of === "workspace") await tree.makeWorkspace(tx, changes, made, target.info);
+	else await tree.make(tx, changes, made);
 	return made.thing;
 }
 
 /**
- * The family member `familyMember` of `info`'s kind: a `defineThing` kind's one, named as the kind (no name, or its
- * own); a family's as the server's registry has it (`invalid` for one no plugin registers).
+ * The kind `request` asks for, of its sort: a thing kind as `ThingKinds` has it, a workspace kind as `WorkspaceKinds`
+ * has it; `invalid` for one no plugin registers.
  */
-function memberOf(store: MakeStore, info: KindInfo, familyMember: string | undefined): Member {
-	if (info.family === "one") {
-		if (familyMember !== undefined && familyMember !== info.name) {
-			throw invalid("args", `things: ${info.name} has no family member ${familyMember}`);
-		}
-		// The kind is its one member, at its contract's version; it declares no config, so no fingerprint.
-		const { version } = info.contract;
-		return {
-			name: info.name,
-			data: { version, input: info.input },
-			declared: { version, fingerprint: "" },
-			hooks: undefined,
-		};
+function targetOf(store: MakeStore, request: MakeRequest): MakeTarget {
+	if (request.of === "thing") {
+		const registered = store.kinds().get(request.kind);
+		if (registered === undefined) throw invalid("args", `things: no kind ${request.kind}`);
+		return { of: "thing", info: registered.value, input: registered.value.input, plugin: registered.plugin };
 	}
-	if (familyMember === undefined) throw invalid("args", `things: ${info.name} is a family: name its family member`);
-	const entry = store.familyMembers().get(info.name)?.get(familyMember)?.value;
-	if (entry === undefined) throw invalid("args", `things: no family member ${familyMember} of ${info.name}`);
-	// A family's members are declared with its helpers (`family.ts`), whose data has a version and an input; their
-	// server part is the family member's hooks with the family's functions.
-	return {
-		name: familyMember,
-		data: entry.data as MemberData,
-		declared: declaredOf(entry),
-		hooks: entry.part as ServerHooks<unknown>,
-	};
+	const registered = store.workspaceKinds().get(request.kind);
+	if (registered === undefined) throw invalid("args", `things: no workspace kind ${request.kind}`);
+	const { value, plugin } = registered;
+	return { of: "workspace", info: value, input: value.input, resolved: value.resolved, plugin };
 }

@@ -162,7 +162,7 @@ export const Notes = NotesKind.contract;
 | `ticks` | named as verbs, never like a member (guide 1.11); each a `label` from `messages.ts` (`tick<Name>`); `for` only when not all; a tick's `gives` is an exported `as const` list when the view or the worker narrows by it; a tick without `gives` is a flag tick | one tick: `notes/kind.ts:84`; two: `checklist/kind.ts:37-41`; flag ticks and a people-only tick: `canvas/kind.ts:144-151`; agents-only flag ticks: `tools/kind.ts:14-19`; a member in two ticks: `terminals/kind.ts:68-74` |
 | `defaultTicks` | `everyone`, `agents`: what a new link starts with; `[]` lets the party in with no tick. `guests` decided on purpose and written down: no key (not let in) or `[]` (plain members) (guide 2.3, 2.4) | `notes/kind.ts:86`; `environments/kind.ts:45` (`everyone: []`) |
 | `settings` | names of state members; changed only through `configure` (section 7) | `notes/kind.ts:88`; `prompt/instructions-kind.ts:36` |
-| `create.input` | the schema of what the create step hands over; the store checks it before the hook runs; the hook checks only what the schema cannot say (a family type's own settings). A kind without one takes no input | `providers/kind.ts:61` with its hook `providers/server.ts:65-71`; `environments/kind.ts:40` with `environments/machines.ts:138-152` |
+| `create.input` | the schema of what the create step hands over; the store checks it before the hook runs; the hook checks only what the schema cannot say (a machine kind's own settings). A kind without one takes no input | `providers/kind.ts:61` with its hook `providers/server.ts:65-71`; `environments/kind.ts:40` with `environments/machines.ts:138-152` |
 | `ticksVersion`, `migrateTicks` | absent until a tick name changes meaning (guide 1.3 to 1.6). The ticks are the Chord contract's too (Chord D149), so any change of a tick (added, removed, renamed, another `gives`) changes the contract's fingerprint, as a member change does: holders of the old code wait `contract_mismatch` until they reload | `canvas/kind.ts:153-154`, tested in `canvas/test/server.test.ts`; `things/test/migration.test.ts` |
 | the contract | `export const <Thing> = <Thing>Kind.contract`, the name every holder imports | all |
 
@@ -176,12 +176,18 @@ export const Notes = NotesKind.contract;
   against the schema before the kind's `create` hook runs. Without a `Create` component the dialog hands over no
   input, and a required schema refuses the make. Example: `sessions/web.tsx:15`, `sessions/new-session.tsx:28-31`. A
   kind without `create.input` needs none (notes).
-- **A family** (machine, login: decision 117) is an ordinary kind whose plugin also owns a registry of types; the
-  type's plugin contributes label, settings schema and implementation and declares no ticks. Example:
-  `environments/contract.server.ts:98-111` (`MachineType`, `MachineTypes`), the first type
-  `environments/this-device.ts:26-39`.
-- **A workspace kind** is declared with `defineWorkspace` and gets the workspace ticks beside its own. Example:
-  `sessions/kind.ts:29-60`.
+- **An interface, and kinds implementing it** (machine, model provider, vault; p4's things-decisions 184, replacing
+  p3's families of decision 117). In p4 an interface (`defineInterface`) is a contract that kinds from any plugin
+  implement (`defineThing(name, { implements, ... })`): each implementing kind is an ordinary kind with its own store,
+  views, Settings, Make, part and ticks, its contract the interface's members merged with its own; its owner registers
+  the interface (`thingInterface`) and consumers hold things through it (`thingAs`) without naming a kind. On main p3
+  still has a family's registry of types (`environments/contract.server.ts:98-111`, `MachineType`, `MachineTypes`;
+  `environments/this-device.ts:26-39`); p4 has no such registry. Rules and API: `target-api.md` section 7.
+- **A workspace kind** is declared with `defineWorkspace` and gets the workspace ticks. In p4 (things-decisions 185) a
+  workspace is no thing: its line is in `things.workspaces`, its workspace kind is data with hooks (`workspaceServer`)
+  and a look (`workspacePage`), its custom state in fixed things inside it. Thing kinds and workspace kinds share one
+  hooks registry (`KindHooks`, `things.kind-hooks`) and one Make name space. Example on main (p3):
+  `sessions/kind.ts:29-60`; p4: `target-api.md` section 8.
 - **Two kinds in one plugin:** a `<noun>-kind.ts` each, one `server.ts` serving both, one store with a table per kind.
   Example: `prompt/server.ts:22-69`, `prompt/store.ts:56-70`.
 
@@ -343,7 +349,7 @@ export function NotesView(props: ThingViewProps) {
 | changes | one action at a time: pending, error, run; the failure's text through `useErrorText()`. **Being changed:** `useAction` is still a local function in each view (the web API gets the shared one); until then write it as files does, on `useErrorText`. Notes and checklist carry an older copy with a `failureText` of their own: do not copy that one | `files/files-view.tsx:372-387` |
 | state across reloads | what must survive an apply of the plugin (a half-typed text, a picked tool) is `usePageState("<plugin>.<what>", …)`; plain `useState` starts over | `canvas/board-view.tsx:138`; `transcript/composer.tsx` |
 | test hooks | `data-<plugin>…` attributes on what the browser test finds: the view's mode on its root, one attribute per control | `notes/notes-view.tsx:48`, `notes/notes-view.tsx:156`; used by `canvas/test/view.test.ts:53-58` |
-| phone and desktop | every view works on both (guide 6.6): one column on a phone, the app's variables only, no fixed colours, a CSS module beside the view. The browser test looks at both sizes (`PHONE` 390x844 with touch, `DESKTOP` 1280x900), light and dark | `notes/notes-view.module.css`; `chrome/test/browser.ts:28-31`; `canvas/test/view.test.ts:30-47` |
+| phone and desktop | every view works on both (guide 6.6): one column on a phone, the app's variables only, no fixed colours, a CSS module beside the view. The browser test looks at both sizes (`PHONE` 390x844 with touch, `DESKTOP` 1280x900), light and dark | `notes/notes-view.module.css`; `apps/p4/src/api/v1/browser.ts` (`PHONE`, `DESKTOP`); `canvas/test/view.test.ts:30-47` |
 | controls and styles | controls are Elanor's components (`Button`, `TextArea`, `Input`, `Checkbox`, … from `@earendil-works/elanor-react`), icons come from `/v1/web`; React and Elanor are host packages, never in the plugin's `package.json`. Styles are a CSS module beside the view that uses Elanor's tokens (`var(--semantic-color-text-secondary)`, `var(--semantic-dimension-space-gap-small)`), never a fixed colour or size | `notes/notes-view.tsx:5`; `notes/notes-view.module.css:3-8` |
 | names in state | a state member never holds a sentence or an English fallback: an unnamed thing's `name` is `""` and the view renders `t("untitled")`; an author is a tagged union the view names | `notes/server.ts:40`; `notes/notes-view.tsx:233-242` |
 
@@ -442,8 +448,8 @@ issue.
   reload, GC, counted work, messages, the part through `giving`, the view in a browser.
 - [ ] Every file starts with what it is for; every export has a doc comment; nothing is copied from another plugin
   that could be shared (section 2; `chord-practices.md`, "Mistakes we made").
-- [ ] The numbers of `performance.md`, "A kind's numbers", in the issue; where the kind could regress performance,
-  its benches and `bench:compare` against origin/main (`performance.md`, "How to measure"), its table in the report.
+- [ ] Where the kind could regress performance, its benches for `performance.md`'s "A kind's numbers" ("How to
+  measure"), type-checked, not run; their numbers from the daily run on main go into the issue once it lands.
 
 ## Decided (where the plugins once disagreed)
 

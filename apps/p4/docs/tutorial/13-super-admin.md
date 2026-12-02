@@ -11,7 +11,7 @@ chapter replays Family's setup that way. Leo opens the same page and sees only h
 
 ## What you'll learn
 
-- **Home and family-wide views:** Super Admin registered as the home view (`homeView`) and on every workspace
+- **Home and all-workspace views:** Super Admin registered as the home view (`homeView`) and on every workspace
   (`workspaceView`, `nests: false`), and how the View menu picks one.
 - **The tree:** Super Admin built from the lists you know (`useRoots`, `useChildren` with its Archived fold,
   `useThings`, `useManagedThings`, `useWorkspacePeople`), deep links through `useLocate`, and the actions a node offers.
@@ -62,14 +62,14 @@ set their ticks.*
 
 ### Home, and one view on every workspace
 
-**Problem.** Super Admin must be everyone's start, and on every workspace of every family member, also of ones a
-plugin installs next year. A family member's `views` (chapter 12) belong to that family member only. **Example:** Anna
+**Problem.** Super Admin must be everyone's start, and on every workspace of every workspace kind, also of ones a
+plugin installs next year. A workspace kind's `views` (chapter 12) belong to that workspace kind only. **Example:** Anna
 opens `/`; later she works in Deploy fix inside the coding app and wants Super Admin on Deploy fix without leaving it.
 **Rule:**
 - **`/` is home:** the base's home view over the person's topmost workspaces, for everyone (the owner's is Pi). One
   view per install registers for it with `homeView`: Super Admin. There is no launcher; `things.pi` names Super Admin
   as its own view.
-- **A view registers for the whole workspace family** with `workspaceView`, or with one family member's page part.
+- **A view registers for every workspace** with `workspaceView`, or with one workspace kind's `workspacePage`.
   The **View menu** in the top bar lists both, plus the app view the workspace inherits, for the workspace the page
   shows (inside the coding app with Deploy fix open, the menu is Deploy fix's); at home there is none. Choosing pushes
   the address with the view's id: `/w/<deploy-fix>?view=things.admin`. Which view opens follows the order in
@@ -156,8 +156,10 @@ tree the path to open, without paging through any list.
 **Plugins** node and tab, and the top bar a chip ("1 plugin changed"), all over the owner's remote object
 `control.plugins`: every plugin with its root and state, Apply, the last apply's outcome per host (the server, each
 worker, the page build) with each failure as Chord reports it (`file:line:column: text`), and "Restart needed" with the
-files when base code changed (chapter 15). A plugin whose new code fails keeps its old code, so every tab keeps its
-last good view; the owner sees the error above it. A good apply of the coding plugin re-renders Coding's tab in place.
+files when base code changed (chapter 15). The chip and the tab read a plugin's state with one rule from the control
+plugin's contract: `failingPlugins(failures)` (every running host's current failures) and `pluginState(plugin, marks,
+failing)` (failed wins over changed). A plugin whose new code fails keeps its old code, so every tab keeps its last good
+view; the owner sees the error above it. A good apply of the coding plugin re-renders Coding's tab in place.
 
 ### Setup agents and the Send footgun
 
@@ -237,7 +239,7 @@ its own preference and its part in `/me`.
 The real Super Admin is the things plugin's (`admin-view.tsx` and its neighbours); the sketches below show each
 mechanism with the real names and shapes, in plain HTML.
 
-### Registering home and a family-wide view
+### Registering home and an all-workspace view
 
 ```tsx
 // excerpt: things/web.tsx
@@ -491,8 +493,8 @@ one's from storage. Super Admin is a view host itself: its `ViewHostProvider` tu
 import { useEffect } from "react";
 import { withTicks } from "@earendil-works/p4/v1";
 import {
-  HostedView, type OnPiece, PaneLayout, type PaneNode, Settings, ShareAndTicks, type Target, useComponent, useLocate,
-  useMessages, useWorkspace, ViewHostProvider, type ViewRoute,
+  closePanes, HostedView, type OnPiece, PaneLayout, type PaneNode, Settings, ShareAndTicks, type Target, useComponent,
+  useLocate, useMessages, useWorkspace, ViewHostProvider, type ViewRoute,
 } from "@earendil-works/p4/v1/web";
 import { type Focus, faceSuffix, type TabFace, type TabTarget, targetKey } from "./admin-route.ts";
 import { PluginsTab } from "./plugins-tab.tsx";
@@ -572,7 +574,21 @@ export function AdminTabs({ grid, setGrid, route, under }: Props) {
     const tab = grid.tabs.get(key);
     if (tab !== undefined) route.go({ target: tab.target, face: tab.face }, tab.pieces[faceSuffix(tab.face)] ?? []);
   };
-  return <Layout panes={panes} tree={grid.tree} onChange={(tree) => setGrid({ ...grid, tree })} focused={focused} onFocus={onFocus} />;
+  // Closing is the host's: the grid without the closed tabs, and, when the focus moved, the address replaced (no Back
+  // step).
+  const onClose = (closed: readonly string[]) => {
+    const next = closePanes(grid.tree, closed, focused);
+    const tabs = new Map([...grid.tabs].filter(([key]) => !closed.includes(key)));
+    setGrid({ tree: next.tree, tabs });
+    const tab = next.focus === undefined ? undefined : tabs.get(next.focus);
+    if (next.focus === focused) return;
+    if (tab === undefined) route.replace(undefined);
+    else route.replace({ target: tab.target, face: tab.face }, tab.pieces[faceSuffix(tab.face)] ?? []);
+  };
+  return (
+    <Layout panes={panes} tree={grid.tree} onChange={(tree) => setGrid({ ...grid, tree })} focused={focused}
+      onFocus={onFocus} onClose={onClose} />
+  );
 }
 
 /** Whether two faces are the same, field by field. */
@@ -698,7 +714,7 @@ gone straight through to `ticks_set`, and the warning in the Who may table would
 | API | What it does |
 |---|---|
 | `homeView(self, { View, route })` | the view `/` shows over the person's topmost workspaces (Super Admin) |
-| `workspaceView(self, { view, title, View, route, nests })` | a view on every workspace, of any family member; `nests: false` keeps it out of hosts |
+| `workspaceView(self, { view, title, View, route, nests })` | a view on every workspace, of any workspace kind; `nests: false` keeps it out of hosts |
 | the View menu, `?view=` | the page's workspace's views; choosing pushes the address with the view's id |
 | `useRoots()`, `useChildren(ws, { archived })` | the caller's topmost workspaces; the workspaces below, and the Archived fold |
 | `useThings`, `useManagedThings`, `useWorkspacePeople` | one open node: things, bare rows for managers, people |
@@ -706,7 +722,7 @@ gone straight through to `ticks_set`, and the warning in the Who may table would
 | `PaneLayout`, `HostedView`, `ViewHostProvider` | the pane grid; a tab hosting its view with its piece; a view host's `openTarget` |
 | `RouteShape { parse, format }` | a view's piece of the address (Super Admin's: the focused tab's key and view) |
 | `moveThing`, `unlinkThing({ thing, expect })`, `archiveThing` | Move to, Delete or Remove from here, Archive and Restore |
-| `control.plugins` | the owner's Plugins tab and chip |
+| `control.plugins`, `failingPlugins`, `pluginState` | the owner's Plugins tab and chip, and the one rule of a plugin's state |
 | `Settings`, `ShareAndTicks` | a target's Settings face, a thing's Who may table |
 | `people_manage`, `ticks_set` | the things layer's agent tools for an agent holding Manage people or Manage ticks |
 | Start in, `views` | preferences that shape navigation: where a page load at `/` goes, which view a workspace opens in |

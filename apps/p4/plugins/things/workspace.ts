@@ -1,36 +1,40 @@
-// The workspace family (target §8): every workspace is a thing of `things.workspace`, one family with one contract,
-// `Workspace` (params `{ workspace }`; `WorkspaceKind.contract === Workspace`), and the same workspace ticks; a
-// session, a project and the coding app differ only in their family member and its data (`leaf`, `agent`, `madeIn`,
-// `makers`, `input`, `resolved`, `defaultTicks`, `showsPeople`, `showsThings`). Everyone present is let in with zero
-// workspace ticks and sees `info`; the workspace ticks give only management methods (Link, Hide, Rename here; Manage
-// people's calls and Manage ticks' `setTick` come with their items, the contract changing in place at version 1 until
-// p4's first deploy). The things plugin declares the family itself (its params differ from other kinds') and
-// its two family members of this item: `things.pi`, the root, and `things.plain`.
+// Workspaces (target §8): every workspace is held through one contract, `Workspace` (params `{ workspace }`), served by
+// the things layer with one admission (everyone present, with zero workspace ticks); a session, a project and the coding
+// app differ only in their workspace kind (`defineWorkspace`: `leaf`, `agent`, `madeIn`, `makers`, `input`, `resolved`,
+// `defaultTicks`, `showsPeople`, `showsThings`, `app`, `views`), its hooks (`workspaceServer`) and its look (`workspacePage`). A
+// workspace is no thing: its own line in `things.workspaces` holds its kind, name and maker beside its place in the tree.
+// Everyone present sees `info` and `makes`; the workspace ticks give only management methods (Link, Hide, Rename; Manage
+// people's calls and `invite`; Manage ticks' `setTick`, the contract changing in place at version 1 until p4's first
+// deploy). Make is no stored tick: Make ticks are reserved names (`makes.ts`), and the contract's internal tick
+// `make`, which gives `makeThing` and `makeWorkspace`, is granted by the admission while `makes` offers anything
+// (decision 173): never written, listed or given by default. The things plugin declares its two workspace kinds itself,
+// `things.pi`, the root, and `things.plain`.
 
 import {
 	arr,
 	bool,
-	type Contract,
+	int,
 	lit,
-	type MessageData,
 	method,
 	nul,
 	obj,
+	oneOf,
 	opt,
 	remote,
 	type Schema,
 	Server,
 	type Static,
 	str,
+	type TableItem,
 	type TickName,
 	ticksOf,
 	union,
+	unknown,
 } from "@earendil-works/p4/v1";
-import type { ComponentType } from "react";
-import { Origin, Party, WORKSPACE_KIND } from "./contract.ts";
-import { type FamilyMember, type FamilyParts, familyOf, memberOf } from "./family.ts";
-import type { WorkspaceMaking } from "./hooks.ts";
-import { checkKind, type DefaultTicks, type KindInfo, kindOf, type Makers } from "./kind.ts";
+import { Origin, Party, Source, THINGS_PLUGIN, WORKSPACE_KIND } from "./contract.ts";
+import { checkDefaults, checkName } from "./declaration.ts";
+import { type KindInfo, kindOf, type Makers } from "./kind.ts";
+import { isMakeTick, Makes, type MakeTick } from "./makes.ts";
 import { messages } from "./messages.ts";
 
 /**
@@ -46,39 +50,118 @@ export const Without = obj({
 export type Without = Static<typeof Without>;
 
 /**
- * A workspace as everyone present sees it: its id, name and family member, and its parent under the hidden-names rule
- * (decision 96): `above` with its name where the caller is present, `aboveUnnamed` where not, `null` for a root.
+ * Whether a workspace is archived (target §8, "Archived workspaces"): no; here, by its own mark (when and by whom); or
+ * above, below a workspace archived by its own mark (never named: the hidden-names rule).
+ */
+export const ArchivedInfo = union([
+	obj({ kind: lit("no") }),
+	obj({ kind: lit("here"), at: int(), by: Source }),
+	obj({ kind: lit("above") }),
+]);
+
+/** Whether a workspace is archived (see `ArchivedInfo`). */
+export type ArchivedInfo = Static<typeof ArchivedInfo>;
+
+/**
+ * The app a workspace inherits (target §8, "The inherited app"): the nearest workspace at or above it (itself included)
+ * whose workspace kind declares an app view (`workspace`, its id: ids above aren't secret), that view and workspace
+ * kind, the highest workspace from it down to this one the caller is present in, and the workspace kinds strictly
+ * between it and this one.
+ */
+export const AppInfo = obj({
+	view: str(),
+	kind: str(),
+	workspace: str(),
+	highest: str(),
+	between: arr(str()),
+});
+
+/** The app a workspace inherits (see `AppInfo`). */
+export type AppInfo = Static<typeof AppInfo>;
+
+/**
+ * A workspace as everyone present sees it: its id, name and workspace kind; its parent under the hidden-names rule
+ * (decision 96): `above` with its name where the caller is present, `aboveUnnamed` where not, `null` for a root;
+ * whether it is archived; the app it inherits; the view it opens with ("Opens with", `setView` on its parent; `null`:
+ * none); and whether things and people from above show here by default.
  */
 export const WorkspaceInfo = obj({
 	workspace: str(),
 	name: str(),
-	familyMember: str(),
+	kind: str(),
 	parent: union([Origin, nul()]),
+	archived: ArchivedInfo,
+	app: union([AppInfo, nul()]),
+	view: union([str(), nul()]),
+	showsThings: bool(),
+	showsPeople: bool(),
 });
 
 /** A workspace as everyone present sees it (see `WorkspaceInfo`). */
 export type WorkspaceInfo = Static<typeof WorkspaceInfo>;
 
+/** A minute, in ms: the shortest an invite is valid (a link is sent before it is used). */
+const MINUTE = 60_000;
+
+/** A day, in ms: an invite is valid at most 90 of them (the wire's bound: a link is not a standing door). */
+const DAY = 24 * 60 * MINUTE;
+
+/** A make's request over the wire: the kind (a thing kind, or a workspace kind), the name, its input, what to leave out. */
+const MakeArgs = obj({
+	kind: str(),
+	name: str({ min: 1, max: 200 }),
+	input: unknown(),
+	without: opt(Without),
+});
+
 /**
- * A workspace, held by anyone present there (target §8): its info, and every change one of its ticks gives. Method
- * names differ from tick names (decision 173): Link gives `linkThing`/`unlinkThing`, Hide `hideThing`/`setShowsThings`,
- * Rename `renameThing`/`setView`, Manage people the people calls (`putIn`, `takeOut`, `hideParty`, `setShowsPeople`,
- * `makeGroup`, `picker`). Manage ticks gives no member until ERNDL-1247 adds `setTick`.
+ * A workspace, held by anyone present there (target §8): its info and what the caller may make here, and every change
+ * one of its ticks gives. Method names differ from tick names (decision 173): Link gives `linkThing`, `unlinkThing`,
+ * `moveThing` and `archiveThing`; Hide `hideThing`/`setShowsThings`; Rename `renameThing`/`setView`; Manage people the
+ * people calls (`putIn`, `takeOut`, `hideParty`, `setShowsPeople`, `makeGroup`, `picker`, `invite`); Manage ticks
+ * `setTick`; the internal tick `make` gives `makeThing` and `makeWorkspace`.
  */
 export const Workspace = remote("things.workspace", {
 	version: 1,
 	params: { workspace: str() },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { info: WorkspaceInfo },
+	state: { info: WorkspaceInfo, makes: Makes },
 	methods: {
+		/**
+		 * Makes a thing of thing kind `kind` linked here, as the caller: only a kind `makes` offers at the make's commit;
+		 * `input` checked against the kind's schema on the server; the default ticks but those `without` names. Answers
+		 * its id.
+		 */
+		makeThing: method(MakeArgs, obj({ thing: str() })),
+		/**
+		 * Makes a workspace of workspace kind `kind` right below here, as the caller: only a kind `makes` offers at the
+		 * make's commit; `input` checked against the kind's schema on the server; the kind's default ticks but those
+		 * `without` names. Answers its id.
+		 */
+		makeWorkspace: method(MakeArgs, obj({ workspace: str() })),
 		/**
 		 * Links thing `thing`, linked in a workspace above where the caller has Link and is let in on it and not hidden
 		 * between, here, with its kind's default ticks but those `without` names.
 		 */
 		linkThing: method(obj({ thing: str(), without: opt(Without) })),
-		/** Unlinks `thing` here (its link's grants go; the last link deletes it); a workspace right below is removed. */
-		unlinkThing: method(obj({ thing: str() })),
+		/**
+		 * Unlinks `thing` here (its link's tick rows go; the last link deletes it); a workspace right below is removed.
+		 * `expect` is what a person confirmed, compared in the commit: `remove` on what has become the thing's last link
+		 * is refused (`last_link`); `delete` when another link appeared only removes this one. Answers which happened.
+		 */
+		unlinkThing: method(
+			obj({ thing: str(), expect: opt(oneOf("remove", "delete")) }),
+			obj({ kind: oneOf("removed", "deleted") }),
+		),
+		/**
+		 * Moves `thing` from workspace `from`, where it is linked, to here in one commit: its link there goes with that
+		 * link's tick rows, and it is linked here with its kind's default ticks but those `without` names. Checked in the
+		 * commit: Link here and at `from`, the caller let in on the thing at `from`, not linked here, not a workspace.
+		 */
+		moveThing: method(obj({ thing: str(), from: str(), without: opt(Without) })),
+		/** Archives or restores `thing`, a workspace right below (target §8, "Archived workspaces"). */
+		archiveThing: method(obj({ thing: str(), archived: bool() }), obj({ archived: bool() })),
 		/** Shows or hides `thing`, which comes from above, here and below. */
 		hideThing: method(obj({ thing: str(), shown: bool() })),
 		/** The default for things from above here: shown or hidden until switched. */
@@ -99,101 +182,214 @@ export const Workspace = remote("things.workspace", {
 		makeGroup: method(obj({ name: str({ min: 1, max: 200 }) }), str()),
 		/** The parties the caller may put in here whose name has `query` in it, by name. */
 		picker: method(obj({ query: str({ max: 200 }) }), arr(obj({ party: Party, name: str() }))),
+		/**
+		 * An invite link into here (target §10): `member` puts its redeemer in by name, `guest` into this workspace's
+		 * Guests group; for one use (the default) or several, valid `expires` ms (7 days when left out), joining `group`
+		 * too. Answers its path, the secret only in the fragment (kept hashed). Checked in the write: the group's
+		 * manager check passed by the caller, and a group a workspace manages used only at or below it.
+		 */
+		invite: method(
+			obj({
+				name: str({ min: 1, max: 200 }),
+				role: oneOf("member", "guest"),
+				uses: opt(oneOf("one", "several")),
+				expires: opt(int({ min: MINUTE, max: 90 * DAY })),
+				group: opt(str()),
+			}),
+			obj({ url: str() }),
+		),
+		/**
+		 * Sets one cell (target §11): `party`'s `tick` on `thing` (the workspace itself, or a thing available here) in
+		 * this workspace, its manual row given, withheld or none; every other source's rows stay. Given only where the
+		 * thing is linked here (or on the workspace itself); never a management tick to the Agents row, never an owner's
+		 * Manage ticks withheld, never a row of a Guests group, a workspace-managed group only at or below its manager.
+		 */
+		setTick: method(obj({ thing: str(), party: Party, tick: str(), value: oneOf("none", "given", "withheld") })),
 	},
 	ticks: {
-		link: { label: messages.message("tickLink"), gives: ["linkThing", "unlinkThing"] },
+		make: { label: messages.message("tickMake"), gives: ["makeThing", "makeWorkspace"] },
+		link: {
+			label: messages.message("tickLink"),
+			gives: ["linkThing", "unlinkThing", "moveThing", "archiveThing"],
+		},
 		hide: { label: messages.message("tickHide"), gives: ["hideThing", "setShowsThings"] },
 		rename: { label: messages.message("tickRename"), gives: ["renameThing", "setView"] },
 		managePeople: {
 			label: messages.message("tickManagePeople"),
-			gives: ["putIn", "takeOut", "hideParty", "setShowsPeople", "makeGroup", "picker"],
+			gives: ["putIn", "takeOut", "hideParty", "setShowsPeople", "makeGroup", "picker", "invite"],
 		},
-		manageTicks: { label: messages.message("tickManageTicks") },
+		manageTicks: { label: messages.message("tickManageTicks"), gives: ["setTick"] },
 	},
 });
 
-/** A workspace tick (decisions 80, 148, 163): `Workspace`'s, each for people and agents alike. */
-export type WorkspaceTick = TickName<typeof Workspace>;
+/**
+ * The workspace's internal ticks (decision 173): granted by the admission (`make` while `makes` offers anything), never
+ * stored, listed for an owner, given by default or shown in Who may.
+ */
+const INTERNAL_TICKS: ReadonlySet<string> = new Set(["make"]);
+
+/** The workspace's internal ticks (see `INTERNAL_TICKS`). */
+type InternalTick = "make";
+
+/** A workspace tick (decisions 80, 148, 163): `Workspace`'s stored ticks, each for people and agents alike. */
+export type WorkspaceTick = Exclude<TickName<typeof Workspace>, InternalTick>;
+
+/** The management ticks: given only to named parties (decision 164), never by default to the agents. */
+type ManagementTick = "managePeople" | "manageTicks";
+
+/** The management ticks (see `ManagementTick`), as the declaration check reads them. */
+const MANAGEMENT: ReadonlySet<string> = new Set<ManagementTick>(["managePeople", "manageTicks"]);
+
+/** Whether `tick` is a management tick (decision 164): given only to named parties. */
+export function isManagementTick(tick: string): boolean {
+	return MANAGEMENT.has(tick);
+}
 
 /**
- * What a workspace family member supplies on each host: hooks on the server (its `making` gets the new workspace and
- * its parent: `WorkspaceMaking`, the family's), its look on the page (types only).
+ * A workspace kind's default ticks: workspace ticks and Make ticks, the agents' never a management tick (decision
+ * 164).
  */
-export type WorkspaceParts = FamilyParts & {
-	readonly server: Record<never, never>;
-	readonly worker: Record<never, never>;
-	readonly page: { readonly title: MessageData; readonly Icon: ComponentType };
+export type WorkspaceDefaultTicks = {
+	readonly everyone?: readonly (WorkspaceTick | MakeTick)[];
+	readonly agents?: readonly (Exclude<WorkspaceTick, ManagementTick> | MakeTick)[];
+	readonly guests?: readonly (WorkspaceTick | MakeTick)[];
 };
 
-/** What a workspace family member declares (target §8); its default ticks name ticks `T` (the family version's). */
-export type WorkspaceMemberData<I extends Schema = Schema, T extends string = WorkspaceTick> = {
-	readonly version: number;
+/**
+ * What a workspace kind declares (target §8): input `I`, its resolved input `R` (what `made` gets), its default ticks.
+ */
+export type WorkspaceDeclaration<
+	I extends Schema = Schema,
+	R extends Schema = I,
+	W extends readonly string[] = readonly string[],
+> = {
 	/** `true`: it holds things and people, never workspaces (a session). */
 	readonly leaf: boolean;
+	/** `true`: its named agent party (`{ kind: "agent", session: <its id> }`) is put in in the make's commit. */
+	readonly agent?: boolean;
 	readonly makers: Makers;
+	/** The workspace kinds of the workspaces it may be made in, as plain names (absent: any that holds workspaces). */
+	readonly madeIn?: readonly string[];
 	/** The make step's input. */
 	readonly input: I;
-	/** The workspace ticks the new workspace starts with, written at itself, for everyone and the agents. */
-	readonly defaultTicks?: DefaultTicks<T>;
+	/** What `making` resolves the input to: stored with the pending make, what `made` gets (absent: the input's). */
+	readonly resolved?: R;
+	/** The workspace ticks and Make ticks the new workspace starts with, written at itself, for everyone and agents. */
+	readonly defaultTicks?: WorkspaceDefaultTicks;
 	/** Whether people and things from above show at first (`true` when left out). */
 	readonly showsPeople?: boolean;
 	readonly showsThings?: boolean;
+	/** The id of its app view: the workspaces below inherit it (target §8, "The inherited app"). */
+	readonly app?: string;
+	/**
+	 * The ids of its own views, in order (the first is its default; an all-workspace view named by id counts as one):
+	 * what its `workspacePage` registers, exactly (target §8). None when left out.
+	 */
+	readonly views?: W;
 };
 
-/** How a version of the workspace family (contract `C`) declares its members: defaults by `C`'s workspace ticks. */
-export type DeclareWorkspaceMember<C extends Contract> = <const I extends Schema>(
-	name: string,
-	data: WorkspaceMemberData<I, TickName<C>>,
-) => FamilyMember<
-	WorkspaceParts,
-	WorkspaceMemberData<I, TickName<C>>,
-	Record<never, never>,
-	Static<I>,
-	WorkspaceMaking<Static<I>>,
-	typeof WORKSPACE_KIND
->;
+/** A workspace kind as the things layer reads it from the plugin that registered it: its name and declaration. */
+export type WorkspaceKindInfo = WorkspaceDeclaration & { readonly name: string };
 
-/** The workspace family's things data: its ticks are for all (a setup agent may hold them, decision 81). */
+/**
+ * A workspace kind (target §8): its name and its data; its input `I` and resolved input `R` ride on it in the types
+ * (what its `making` gets and resolves, what its make step hands over).
+ */
+export type WorkspaceKind<I = unknown, R = I, W extends readonly string[] = readonly string[]> = {
+	readonly name: string;
+	readonly info: WorkspaceKindInfo;
+	/** The input's type (type only: absent at runtime). */
+	readonly "~input"?: I;
+	/** The resolved input's type (type only). */
+	readonly "~resolved"?: R;
+	/** Its view ids, in order (type only: `info.views` at runtime), which type its `workspacePage`. */
+	readonly "~views"?: W;
+};
+
+/**
+ * Declares workspace kind `name` (`<plugin>.<name>`, target §8): whether it is a leaf (a session), has a session's
+ * agents, who makes it and where (`madeIn`), its make input and what `making` resolves it to, its default ticks (the
+ * workspace's ticks and Make ticks), whether people and things from above show at first, its app view and its own
+ * views' ids. Data only; its hooks come with `workspaceServer`, its look with `workspacePage`.
+ */
+export function defineWorkspace<
+	const I extends Schema,
+	const R extends Schema = I,
+	const W extends readonly string[] = readonly [],
+>(name: string, declaration: WorkspaceDeclaration<I, R, W>): WorkspaceKind<Static<I>, Static<R>, W> {
+	checkName(name, "a workspace kind's name");
+	checkWorkspaceKind(name, declaration);
+	return { name, info: { ...declaration, name } };
+}
+
+/**
+ * Declaration policy the types state but JavaScript callers can skip (target §8): a workspace kind's default ticks are
+ * the workspace's stored ticks (checked as a kind's) or Make ticks, and the agents' never name a management tick
+ * (decision 164).
+ */
+function checkWorkspaceKind(
+	name: string,
+	{ defaultTicks = {} }: { readonly defaultTicks?: WorkspaceDefaultTicks },
+): void {
+	const stored = (ticks: readonly string[] | undefined) => ticks?.filter((tick) => !isMakeTick(tick));
+	checkDefaults(
+		name,
+		{
+			everyone: stored(defaultTicks.everyone),
+			agents: stored(defaultTicks.agents),
+			guests: stored(defaultTicks.guests),
+		},
+		(tick) => (Object.hasOwn(WORKSPACE_INFO.for, tick) ? WORKSPACE_INFO.for[tick] : undefined),
+	);
+	for (const tick of defaultTicks.agents ?? []) {
+		if (MANAGEMENT.has(tick)) throw new Error(`${name}.defaultTicks.agents: "${tick}" goes to named parties only`);
+	}
+}
+
+/**
+ * The `Workspace` contract as a kind of the things layer (`things.workspace`): what the access index reads of a
+ * workspace's own tick rows (their version, whom each tick is for). Its ticks are for all (a setup agent may hold them,
+ * decision 81). No thing is of it, and nobody makes one: workspaces are made by their workspace kinds.
+ */
 const WORKSPACE_INFO: KindInfo = {
 	name: WORKSPACE_KIND,
 	contract: Workspace,
-	// Read from the contract: every workspace tick, for all.
-	for: Object.fromEntries(ticksOf(Workspace).map(({ name }) => [name, "all" as const])),
+	// Read from the contract: every stored workspace tick, for all (the internal ones have none: never written).
+	for: Object.fromEntries(
+		ticksOf(Workspace)
+			.filter(({ name }) => !INTERNAL_TICKS.has(name))
+			.map(({ name }) => [name, "all" as const]),
+	),
 	defaultTicks: {},
-	makers: "people",
+	makers: "plugin",
 	workspaces: "one",
 	stacking: "all",
 	input: obj({}),
 	one: undefined,
-	family: "many",
+	views: [],
+	interface: undefined,
+	versions: [{ contract: Workspace, implements: undefined, changes: new Set() }],
 };
 
-/** The workspace family, `things.workspace`: its contract is `Workspace`. */
-export const WorkspaceKind = familyOf<typeof Workspace, Record<never, never>, WorkspaceParts, "workspace">(
-	workspaceKind(),
-	// A version's members are checked against that version's ticks (its `info`: the evolved one for a next version).
-	(kind) => (name, data) => {
-		checkKind({ ...kind.info, defaultTicks: data.defaultTicks ?? {} });
-		return memberOf(WORKSPACE_KIND, name, data);
-	},
-);
+/** The `Workspace` contract as a kind (see `WORKSPACE_INFO`), checked as a kind's declaration is. */
+export const WorkspaceContractKind = kindOf<typeof Workspace, Record<never, never>>(Workspace, WORKSPACE_INFO);
 
-/** The workspace family as a kind of `Workspace`. */
-function workspaceKind() {
-	return kindOf<typeof Workspace, Record<never, never>>(Workspace, WORKSPACE_INFO);
-}
+/**
+ * The `Workspace` contract's entry where the access index and the tick writes look kinds up (`store.ts`): beside the
+ * registered kinds, never in `ThingKinds` (a workspace is no thing; nobody makes one of it), the things plugin's.
+ */
+export const WORKSPACE_ITEM: TableItem<KindInfo> = { value: WorkspaceContractKind.info, plugin: THINGS_PLUGIN };
 
 /** Pi, the root (target §8): made by the things store at its first start, never made otherwise. */
-export const Pi = WorkspaceKind.familyMember("things.pi", {
-	version: 1,
+export const Pi = defineWorkspace("things.pi", {
 	leaf: false,
 	makers: "plugin",
 	input: obj({}),
+	views: ["things.admin"],
 });
 
 /** A plain workspace (a project, Family): holds things, people and workspaces; made by people. */
-export const Plain = WorkspaceKind.familyMember("things.plain", {
-	version: 1,
+export const Plain = defineWorkspace("things.plain", {
 	leaf: false,
 	makers: "people",
 	input: obj({}),
