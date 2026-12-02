@@ -96,15 +96,21 @@ export {
 	SessionSettings,
 } from "../../../plugins/harness/contract.worker.ts";
 export {
+	type AgentMade,
+	type AgentMake,
 	type HarnessEffects,
 	type HarnessLocation,
 	type HarnessPart,
 	type HarnessSession,
 	type HarnessTool,
 	type HeldThing,
+	type InterfaceHarness,
+	InterfaceHarnessParts,
+	type InterfaceHeld,
+	type KindPart,
+	makeAsAgent,
 	type ThingHarness,
 	ThingHarnessParts,
-	thingFamilyMemberHarness,
 	thingHarness,
 } from "../../../plugins/things/contract.worker.ts";
 export { chord, withChordHost } from "./chord-scope.ts";

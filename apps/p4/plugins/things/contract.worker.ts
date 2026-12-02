@@ -3,8 +3,9 @@
 // and the session (`HarnessSession`), and answers what it gives the agent (`HarnessPart`): its code-mode namespace,
 // tools, prompt sections, tasks, a one-time effect, how it follows live state, an execution environment, model
 // providers, and when it is complete. Types only beside the re-exports: the holding (ERNDL-1250) publishes the held
-// things to the harness, which builds the session and calls the parts (ERNDL-1265); approval gates come with
-// ERNDL-1281, `makes`/`make` with ERNDL-1246, `request` with step 5. `/v1/worker` re-exports it.
+// things to the harness, which builds the session and calls the parts (ERNDL-1265); the session's `makes` and `make`
+// (`AgentMake` over `makeAsAgent`, `held-make.ts`) come with the holding; approval gates come with ERNDL-1281,
+// `request` with step 5. `/v1/worker` re-exports it.
 
 import type { Context, Contract, ParamsOf, Reference } from "@earendil-works/p4/v1";
 import type {
@@ -16,32 +17,33 @@ import type {
 	Provider,
 } from "@earendil-works/p4/v1/worker";
 import type { Harness, Submission, SubmissionId } from "@earendil-works/pi-durable";
-import type { AnyKind } from "./kind.ts";
-import type { FamilyWorkerPart } from "./thing-harness.ts";
+import type { MakeFields } from "./held-make.ts";
+import type { ThingInterface } from "./interface.ts";
+import type { InterfaceRef } from "./interface-ref.ts";
+import type { AnyKind, ThingKind } from "./kind.ts";
 
-export { memberPartOf } from "./family-parts.ts";
+export { makeAsAgent } from "./held-make.ts";
 export {
-	type FamilyWorkerPart,
+	type InterfaceHarness,
+	InterfaceHarnessParts,
+	type KindPart,
 	type ThingHarness,
 	ThingHarnessParts,
-	thingFamilyMemberHarness,
 	thingHarness,
 } from "./thing-harness.ts";
 
 /**
  * One thing the agent holds: its id, the workspace it is held in, how far above the session's workspace it is linked
- * (0 in it), its family member and that member's worker part (`undefined` for a kind declared with `defineThing`, and
- * while the server lacks the member, counts the thing as not installed (its config written under a declaration the
- * installed one can't read) or its plugin brings no worker part: the holding resolves it with `memberPartOf` from the
- * thing's answer, following the server, target §7), the agent's reference to it (a reference has no params,
- * so a part names a thing to its tools by `thing`), and the ticks it had granted when the list was published.
+ * (0 in it), its kind and the interface it implements (`""`: none; from the thing's answer, target §7), the agent's
+ * reference to it (a reference has no params, so a part names a thing to its tools by `thing`), and the ticks it had
+ * granted when the list was published.
  */
 export type HeldThing<K extends AnyKind = AnyKind> = {
 	readonly thing: string;
 	readonly workspace: string;
 	readonly depth: number;
-	readonly familyMember: string;
-	readonly familyMemberPart: FamilyWorkerPart<K> | undefined;
+	readonly kind: string;
+	readonly implements: string;
 	readonly ref: Reference<K["contract"]>;
 	/**
 	 * The grant as the published list has it: what decides which tools to offer reads this, never `ref.granted` (the
@@ -49,6 +51,27 @@ export type HeldThing<K extends AnyKind = AnyKind> = {
 	 */
 	readonly granted: ReadonlySet<string>;
 };
+
+/**
+ * One thing the agent holds as interface `I` (an interface-wide part's, `thingHarness(self, I, part)`): as `HeldThing`,
+ * its reference typed by the interface.
+ */
+export type InterfaceHeld<I extends ThingInterface = ThingInterface> = Omit<HeldThing, "ref"> & {
+	readonly ref: InterfaceRef<I>;
+};
+
+/** What an agent's make answers (`makeAsAgent`, `AgentMake`): the new thing's id and its held thing. */
+export type AgentMade<K extends AnyKind> = { readonly thing: string; readonly held: HeldThing<K> };
+
+/**
+ * An agent's make, its input typed by the kind: the type of `HarnessSession.make`, which the holding (ERNDL-1250) adds
+ * over `makeAsAgent`.
+ */
+export type AgentMake = <C extends Contract, I, F>(
+	Kind: ThingKind<C, I, F>,
+	args: MakeFields<NoInfer<I>>,
+	context: Context,
+) => Promise<AgentMade<ThingKind<C, I, F>>>;
 
 /** Where a conversation works: a machine (its thing's id) and a folder on it. */
 export type HarnessLocation = { readonly machine: string; readonly folder: string };

@@ -103,7 +103,7 @@ flowchart TB
     C["notes_create<br/><small>offered if mayMake(session.makes)</small>"]:::plugin
   end
   subgraph SERVER["Server"]
-    M["makes<br/><small>kind, familyMembers</small>"]:::focus
+    M["makes<br/><small>thing and workspace kinds</small>"]:::focus
     T["things store<br/><small>Make ticks per workspace</small>"]:::things
     K["NotesKind<br/><small>makers: anyone</small>"]:::focus
   end
@@ -132,7 +132,8 @@ links Picnic in Weekly shop. Readers never see it without its note.
   optional first note.
 - **`making({ thing, workspace, input, by }, ctx)`** runs before the commit and prepares the thing's contents. A
   throw makes nothing. If the make is refused after `making` wrote (the caller lost Make meanwhile), the things layer
-  runs `deleted`, so the first note goes too.
+  runs `deleted`, so the first note goes too; after a crash during `making` it runs `deleted` as well, unless the make
+  committed.
 - **`by`** is who made it, as a **source** (whoever caused the make: a person, an agent, a thing, a sign-in provider
   or a plugin); `callerOf(by)` turns it into the note's author: a person or a session's agent
   as itself, anything else as the server.
@@ -182,6 +183,7 @@ Add `makers` and `input` to `NotesKind`; everything else stays as in chapter 3:
 // excerpt: notes/contract.ts
 export const NotesKind = defineThing("notes.notes", {
   version: 1,
+  views: ["notes.notes"],
   makers: "anyone",                                   // new: people and agents, where Make offers it
   state: { order: NotesOrder, list: listOf(Note) },
   methods: {
@@ -310,7 +312,9 @@ function notesCreate(session: HarnessSession) {
   being the new `HeldThing`, once the thing is in the agent's published held list. `makes` offers an agent only kinds
   that give agents a tick, so there is no "made but not held" answer; a make is still refused for ordinary reasons
   (Make lost meanwhile, the session gone). The tool never waits for the held list itself, and a committed make is
-  never asked to repeat.
+  never asked to repeat. `session.makes` and `session.make` come with the holding ([ERNDL-1250 p4: The agent thing and
+  SessionAgent](https://linear.app/earendil/issue/ERNDL-1250)), which wires `make` over `makeAsAgent` (`/v1/worker`),
+  and `notes_create` with them.
 - **No `replay: "safe"`:** a make is a write. If the worker restarts in the middle, the call is not run again.
 
 ## What happens when the agent makes "Picnic"

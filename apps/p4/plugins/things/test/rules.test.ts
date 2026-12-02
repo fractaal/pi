@@ -22,12 +22,18 @@ import {
 	answerOf,
 	GONE,
 	type KindsLookup,
+	ownHere,
 	personCounts,
 	type TickEntry,
+	type WorkspaceAccess,
 	type WorkspaceEntries,
 } from "../rules.ts";
 import { BOARD_PLUGIN, Board, boardFacetOf, Tools } from "./kinds.ts";
 import { type World, world } from "./world.ts";
+
+/** What a workspace ends up with, its own thing taken from its entries (as the index computes and keeps it). */
+const accessOf = (above: WorkspaceAccess, own: WorkspaceEntries, kinds: KindsLookup) =>
+	accessHere(above, own, kinds, ownHere(own, kinds));
 
 const MARIO: Source = { kind: "person", person: "mario" };
 const KIND_PLUGIN: Source = { kind: "plugin", plugin: BOARD_PLUGIN };
@@ -94,10 +100,7 @@ async function ticks(workspace: string, thing: string, caller: string): Promise<
 
 /** A plain workspace `name` under `parent`. */
 const space = (name: string, parent: string) =>
-	store.make(
-		{ kind: "things.workspace", familyMember: "things.plain", workspace: parent, name, input: {}, by: BY },
-		context,
-	);
+	store.makeWorkspace({ kind: "things.plain", workspace: parent, name, input: {}, by: BY }, context);
 
 /** Makes a board `name` in `workspace`, by a plugin (no maker's grant), its default ticks replaced by `ticks`. */
 async function board(workspace: string, name: string, ticksOf: { everyone: string[]; agents: string[] }) {
@@ -369,16 +372,15 @@ describe("a tick's audience", () => {
 	});
 });
 
-/** The sketch's answered facts (its name, family member and version). */
-const SKETCH = { name: "Sketch", familyMember: "k", memberVersion: 1, memberFingerprint: "f" };
+/** The sketch's answered facts (its name). */
+const SKETCH = { name: "Sketch" };
 
 describe("the rules alone", () => {
 	/** A workspace's entries: nothing, then `own`. */
 	const entries = (own: Partial<WorkspaceEntries>): WorkspaceEntries => ({
 		id: "w",
-		familyMember: "things.plain",
-		memberVersion: 1,
-		memberFingerprint: "f",
+		kind: "things.plain",
+		archived: undefined,
 		name: "w",
 		ownTicks: [],
 		parent: "",
@@ -396,6 +398,7 @@ describe("the rules alone", () => {
 		peopleTicksOf: () => names.filter((tick) => tickFor("board", tick) !== "agents").sort(),
 		versionOf: () => 1,
 		stackingOf: () => "all",
+		interfaceOf: () => "",
 	});
 	const lookup = kindsOf(() => "all", ["draw", "read"]);
 	const grantOf = (own: Partial<TickEntry>): TickEntry => ({
@@ -410,7 +413,7 @@ describe("the rules alone", () => {
 	});
 
 	it("below a gone workspace (its line cut by a removal) nothing counts, whatever is written there", () => {
-		const below = accessHere(
+		const below = accessOf(
 			GONE,
 			entries({ links: new Map([["sketch", "k"]]), members: new Set(["person/ada"]), ticks: [grantOf({})] }),
 			lookup,
@@ -420,12 +423,12 @@ describe("the rules alone", () => {
 	});
 
 	it("a giving grant stored below the link anyway counts for nothing", () => {
-		const top = accessHere(
+		const top = accessOf(
 			ABOVE_THE_ROOT,
 			entries({ links: new Map([["sketch", "k"]]), members: new Set(["person/ada"]), ticks: [grantOf({})] }),
 			lookup,
 		);
-		const below = accessHere(top, entries({ ticks: [grantOf({ tick: "draw" })] }), lookup);
+		const below = accessOf(top, entries({ ticks: [grantOf({ tick: "draw" })] }), lookup);
 		const ada = personCounts(below, "person/ada", { owner: false, groups: [] });
 		assert.deepEqual(answerOf(below.things.get("sketch")!, ada, lookup, 1, SKETCH), {
 			kind: "k",
@@ -433,16 +436,14 @@ describe("the rules alone", () => {
 			ticks: ["read"],
 			depth: 1,
 			name: "Sketch",
-			familyMember: "k",
-			memberVersion: 1,
-			memberFingerprint: "f",
+			implements: "",
 		});
 	});
 
 	it("a row of a tick that counts lets its party in; one that counts for nothing, or withheld, lets nobody in (146)", () => {
 		const onlyRead = kindsOf((_kind, tick) => (tick === "read" ? "all" : undefined), ["read"]);
 		const answer = (...grants: TickEntry[]) => {
-			const here = accessHere(
+			const here = accessOf(
 				ABOVE_THE_ROOT,
 				entries({ links: new Map([["sketch", "k"]]), members: new Set(["person/ada"]), ticks: grants }),
 				onlyRead,

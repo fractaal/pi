@@ -183,10 +183,11 @@ export function serveSignIns(host: FacetHost<P4Principal>): void {
 				const row = await rowOf(url, context);
 				if (row === undefined) return undefined;
 				byUrlToken.set(request, url);
-				return row.principal;
+				return issued(row.principal);
 			}
 			const token = requestToken(request);
-			return token === undefined ? undefined : authenticate(token, context);
+			const principal = token === undefined ? undefined : await authenticate(token, context);
+			return principal === undefined ? undefined : issued(principal);
 		});
 		// The base recorded the link under its sign-in before this hook: a sign-in ended in between closes it. The
 		// sign-in's row is read after the record (a revoke deletes its row first, then closes its links: either this read
@@ -276,6 +277,33 @@ export function serveSignIns(host: FacetHost<P4Principal>): void {
 			},
 		};
 	});
+}
+
+/**
+ * The mark on a principal this plugin's authenticator signed a request in as: how the sign-out route knows its request
+ * is one of this plugin's sign-ins, not another authenticator's (Chord gives a handler the principal, not who made it;
+ * two issuers may share a token's format). `Symbol.for`, a key of the runtime's global registry, not a symbol of this
+ * module: a rebuild of the plugin between a request's authentication and its handler makes a new module whose route
+ * still reads the old authenticator's mark. A non-enumerable property under a symbol key, in no `Object.keys` or
+ * principal key: the ordinary copies drop it (an object spread and `Object.assign` copy only enumerable properties,
+ * JSON and a structured clone no symbol keys), so a principal copied that way is refused (it fails closed, never
+ * reading another's sign-in as ended). A copy that keeps property descriptors (`Object.defineProperties` with
+ * `Object.getOwnPropertyDescriptors`) keeps it too: the mark tells this plugin's principals from another
+ * authenticator's, it is no test of the object's identity.
+ */
+const ISSUED: unique symbol = Symbol.for("@earendil-works/p4-sign-in.issued");
+
+/** A principal this plugin's authenticator signed a request in as: `ISSUED`'s mark on it. */
+type Issued = P4Principal & { readonly [ISSUED]?: true };
+
+/** `principal` marked as this plugin's: a new object (the row's stays as it is) with the mark not enumerable. */
+function issued(principal: P4Principal): Issued {
+	return Object.defineProperty({ ...principal }, ISSUED, { value: true });
+}
+
+/** Whether this plugin's authenticator signed in the request `principal` is of (see `ISSUED`). */
+export function issuedHere(principal: P4Principal): boolean {
+	return (principal as Issued)[ISSUED] === true;
 }
 
 /** A sign-in's row as the authenticator reads it: its hash, principal and last use. */
