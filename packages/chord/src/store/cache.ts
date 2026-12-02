@@ -3,7 +3,8 @@
 // the table owner's factory; its spec is checked here once (cached columns, index forms over them, the table index each
 // mirrors). It loads every row at activation, in one turn of the store's commit queue; from then on the commit step
 // (`cache-step.ts`) reads back the rows commits change and the cache adopts them commit by commit after `COMMIT`, then
-// tells its change listeners (`subscribe`), then its owner's commit listeners (`cache-commit.ts`, ERNDL-1389). With
+// tells its change listeners (`subscribe`), then its owner's commit listeners (`cache-commit.ts`, ERNDL-1389). A
+// `where` (ERNDL-1390) keeps only the rows whose stored values hold it: a row leaving it leaves the cache. With
 // `map` (ERNDL-1380) it holds the owner's record of each row instead, each record checked to keep its key, index and
 // `intern` columns with the stored values; an equal record (`sameJson`) is no change. The caches of one owner share one
 // interner and one commit feed.
@@ -28,7 +29,7 @@ import {
 	type StringSchema,
 	str,
 } from "../contracts/index.ts";
-import { formNormal, orderedNormal } from "../contracts/internal.ts";
+import { formNormal, orderedNormal, whereNormal } from "../contracts/internal.ts";
 import type { ChordError } from "../data/index.ts";
 import { invalid, sameJson } from "../data/internal.ts";
 import type { JsonValue } from "../json.ts";
@@ -40,8 +41,9 @@ import { type CachedRow, CacheIndex, EqKey, mirroredIndex, type RowKey } from ".
 import { type OrderedFormOf, OrderedIndex, type Shifts } from "./cache-ordered.ts";
 import { CacheView, type CheckScope, Overlay } from "./cache-overlay.ts";
 import type { Column, Columns, IndexColumn, RowOf, ScalarColumn } from "./columns.ts";
+import type { WhereNode } from "./expression.ts";
 import type { Interner } from "./interner.ts";
-import { checkScalar, decodeScalar, RowCodec, versionColumn } from "./rows.ts";
+import { checkScalar, decodeScalar, RowCodec, toSqlite, versionColumn } from "./rows.ts";
 import { quote, TableSql } from "./sql.ts";
 import type { ChordStore } from "./store.ts";
 import type { KeyOf, TableDefinition } from "./table.ts";
@@ -67,10 +69,25 @@ export type IndexFormOf<C extends Columns, F extends string = keyof C & string> 
 	| ByEq<readonly (IndexColumn<C> & F)[]>
 	| ByPrefix<PrefixColumn<C> & F, readonly (IndexColumn<C> & F)[]>;
 
-/** What `self.cache` takes: the cached columns, the indexes and the ordered indexes over them. */
+/** The columns a cache's `where` may name: non-`opt` `str`, `int` or `bool` ones, never a `host(...)` one. */
+type WhereColumn<C extends Columns> = {
+	[N in IndexColumn<C>]: C[N] extends { readonly host: unknown } ? never : N;
+}[IndexColumn<C>];
+
+/**
+ * A cache's `where`: the values non-`opt` `str`, `int` or `bool` columns of the table (never a `host(...)` one) hold
+ * in every row the cache keeps, cached or not (an uncached one is read for the check only).
+ */
+export type CacheWhere<C extends Columns> = {
+	readonly [N in keyof C]?: N extends WhereColumn<C> ? RowOf<C>[N] : never;
+};
+
+/** What `self.cache` takes: the cached columns, the rows kept, the indexes and the ordered indexes over them. */
 export type CacheSpec<C extends Columns> = {
 	/** The cached columns: every scalar one by default (a `json(...)` one only when listed; never a `host(...)` one). */
 	readonly columns?: readonly (keyof C & string)[];
+	/** Only the rows holding these values are kept: one leaving them leaves the cache. */
+	readonly where?: CacheWhere<C>;
 	/** Cached text columns whose values are interned besides the key's and the indexes' (small enums, people's ids). */
 	readonly intern?: readonly TextColumn<C>[];
 	/** None: a spec with `map` is a `MappedSpec`. */
@@ -92,6 +109,8 @@ export type CacheSpec<C extends Columns> = {
 export type MappedSpec<C extends Columns, N extends keyof C & string, M, I, O> = {
 	/** The columns read back and handed to `map`: every scalar one by default (a `json(...)` one only when listed). */
 	readonly columns?: readonly N[];
+	/** Only the rows holding these values are kept (checked on the stored row: `map` never sees another). */
+	readonly where?: CacheWhere<C>;
 	/**
 	 * The record of a row: pure, synchronous, a fresh plain object per call whose top-level fields are writable (the
 	 * cache interns them in place), plain data with no other record in it.
@@ -111,6 +130,7 @@ export type MappedSpec<C extends Columns, N extends keyof C & string, M, I, O> =
 /** A spec as Chord checks it, whatever its table's columns: what every `CacheSpec` and `MappedSpec` is. */
 export type DeclaredSpec = {
 	readonly columns?: readonly string[];
+	readonly where?: { readonly [column: string]: CacheValue };
 	readonly map?: (row: CachedRow) => CachedRow;
 	readonly schema?: Schema;
 	readonly intern?: readonly string[];
@@ -309,21 +329,36 @@ export class TableCache implements CachedTable<CachedRow, object> {
 	readonly key: readonly string[];
 	/** Its indexes and ordered indexes, as an overlay records a change in them. */
 	readonly filings: readonly (CacheIndex | OrderedIndex)[];
-	/** Its indexes' and ordered indexes' forms in normal form, by name: what a `cached` member's facts are compared to. */
+	/**
+	 * Its `where` and its indexes' and ordered indexes' forms (by name) in normal form: what a `cached` member's facts
+	 * are compared to.
+	 */
 	readonly forms: {
+		readonly where: JsonValue;
 		readonly indexes: ReadonlyMap<string, JsonValue>;
 		readonly ordered: ReadonlyMap<string, JsonValue>;
 	};
 	readonly #definition: TableDefinition;
 	readonly #sql: TableSql;
 	readonly #names: ReadonlySet<string>;
+	/** The columns a write must assign to change what it holds: the cached ones and the `where`'s. */
+	readonly #reads: ReadonlySet<string>;
+	/** Its `where`: each column with its value and the value as stored (a row is kept when it stores every one). */
+	readonly #where: readonly { readonly column: Column; readonly value: CacheValue; readonly stored: SqliteValue }[];
+	/** The load's condition: the `where`'s terms; none without one. */
+	readonly #loadWhere: WhereNode | undefined;
+	/** The key columns the load pages by: those the `where` doesn't fix (all of them when it fixes every one). */
+	readonly #loadOrder: readonly string[];
+	/** The `where` as `[column, value]` pairs, values stored: the condition an index's SQL read and a selection add. */
+	readonly heldTerms: readonly (readonly [column: string, value: SqliteValue])[];
 	readonly #codec: RowCodec;
 	readonly #keyColumns: readonly Column[];
 	/**
-	 * The text fields whose values are interned: the key's, the equality and prefix columns of its indexes, and the
-	 * spec's `intern`; an `opt(...)` one read by own presence.
+	 * The text fields whose values are interned (`InternedField`): the key's, the equality and prefix columns of its
+	 * indexes and the spec's `intern` (an `opt(...)` one read by own presence), and the `where`'s cached `str` columns
+	 * (shared only where the row's own field keeps the value).
 	 */
-	readonly #interned: readonly { readonly name: string; readonly optional: boolean }[];
+	readonly #interned: readonly InternedField[];
 	/** The owner's record of a row (`map`, checked) and the records' schema; none: rows as read. */
 	readonly #map: Mapping | undefined;
 	readonly #interner: Interner;
@@ -332,6 +367,11 @@ export class TableCache implements CachedTable<CachedRow, object> {
 	readonly #ordered: ReadonlyMap<string, OrderedIndex>;
 	/** The cached columns' physical names: the columns and each `json(...)` one's version. */
 	readonly #physical: readonly string[];
+	/**
+	 * What the load and the read-back select: the physical columns and the `where`'s uncached columns (for the
+	 * check).
+	 */
+	readonly #selected: readonly string[];
 	/** The read-back of the rows of a commit's changed keys, bound as one JSON array, in the commit step. */
 	readonly readBack: string;
 	/** Its owner's commit listeners (`self.subscribeCommit`), told after its own listeners. */
@@ -365,6 +405,10 @@ export class TableCache implements CachedTable<CachedRow, object> {
 		this.commits = commits;
 		this.columns = cachedColumns(definition, spec, this.label);
 		this.#names = new Set(this.columns.map(({ name }) => name));
+		this.#where = cacheWhere(definition, spec.where, `${this.label}: where`);
+		this.#reads = new Set([...this.#names, ...this.#where.map(({ column }) => column.name)]);
+		this.#loadWhere = loadCondition(this.#where);
+		this.heldTerms = this.#where.map(({ column, stored }) => [column.name, stored] as const);
 		this.key = definition.key;
 		this.#keyColumns = definition.key.map((name) => definition.byName.get(name)!);
 		this.#codec = new RowCodec(this.columns, definition.key, definition.name);
@@ -372,12 +416,23 @@ export class TableCache implements CachedTable<CachedRow, object> {
 			...this.columns.map(({ name }) => name),
 			...this.columns.filter(({ type }) => type === "json").map(({ name }) => versionColumn(name)),
 		];
-		this.readBack = sql.getManyColumns(this.#physical);
+		const whereColumns = this.#where.map(({ column }) => column);
+		this.#selected = [
+			...this.#physical,
+			...whereColumns.map(({ name }) => name).filter((name) => !this.#names.has(name)),
+		];
+		this.readBack = sql.getManyColumns(this.#selected);
+		// The load pages through the rows the `where` keeps in key order: by an index of its columns, then the key's
+		// other columns (a key column it fixes orders nothing; with every key column fixed, at most one row).
+		const free = definition.key.filter((name) => !whereColumns.some((column) => column.name === name));
+		this.#loadOrder = free.length > 0 ? free : definition.key;
+		if (whereColumns.length > 0) this.#mirror(whereColumns, free, `${this.label}: where`);
 		const select = `SELECT ${this.#physical.map(quote).join(", ")} FROM ${quote(sql.table)}`;
 		this.#indexes = this.#compileIndexes(spec, select);
 		this.#ordered = this.#compileOrdered(spec, select);
 		this.filings = [...this.#indexes.values(), ...this.#ordered.values()];
 		this.forms = {
+			where: whereNormal(spec.where),
 			indexes: new Map(Object.entries(spec.indexes ?? {}).map(([name, form]) => [name, formNormal(form)])),
 			ordered: new Map(Object.entries(spec.ordered ?? {}).map(([name, form]) => [name, orderedNormal(form)])),
 		};
@@ -389,10 +444,18 @@ export class TableCache implements CachedTable<CachedRow, object> {
 		}
 		for (const { by } of Object.values(spec.ordered ?? {})) for (const column of by.columns) interned.add(column);
 		for (const column of this.#internedColumns(spec)) interned.add(column);
-		this.#interned = [...interned]
+		const fields: InternedField[] = [...interned]
 			.map((name) => definition.byName.get(name)!)
 			.filter(({ type }) => type === "str")
-			.map(({ name, optional }) => ({ name, optional }));
+			.map(({ name, optional }) => ({ kind: "routed", name, optional }));
+		// A cached `str` column of the `where` holds one value in every row: one string for all of them. A record
+		// need not keep it: only a field that is the record's own and holds that value is shared.
+		for (const { column, value } of this.#where) {
+			if (column.type === "str" && this.#names.has(column.name) && !interned.has(column.name)) {
+				fields.push({ kind: "where", name: column.name, value: value as string });
+			}
+		}
+		this.#interned = fields;
 		this.#map = spec.map === undefined ? undefined : this.#mapping(spec.map, spec);
 	}
 
@@ -457,9 +520,24 @@ export class TableCache implements CachedTable<CachedRow, object> {
 		return this.#rows.size;
 	}
 
-	/** Whether any of `columns` is cached: an `update` assigning none changes no cached row. */
+	/**
+	 * Whether any of `columns` is in its `where`: a bulk write assigning one may move rows in or out, so it selects
+	 * every key its condition matches; one assigning none selects only the kept rows' (`heldTerms`).
+	 */
+	assignsWhere(columns: readonly string[]): boolean {
+		return this.#where.some(({ column }) => columns.includes(column.name));
+	}
+
+	/** Whether any of `columns` is cached or in its `where`: an `update` assigning none changes nothing it holds. */
 	caches(columns: readonly string[]): boolean {
-		return columns.some((column) => this.#names.has(column));
+		return columns.some((column) => this.#reads.has(column));
+	}
+
+	/** Whether it keeps the read-back row `stored`: the row stores every value of its `where` (before any decode). */
+	holds(stored: { readonly [column: string]: SqliteValue }): boolean {
+		const where = this.#where;
+		for (let at = 0; at < where.length; at++) if (stored[where[at]!.column.name] !== where[at]!.stored) return false;
+		return true;
 	}
 
 	/** The row key of a key object (`get`'s); `undefined` when a text part is held by no row. */
@@ -524,9 +602,8 @@ export class TableCache implements CachedTable<CachedRow, object> {
 		const fields = row as { [column: string]: unknown };
 		const interned = this.#interned;
 		for (let at = 0; at < interned.length; at++) {
-			const { name: field, optional } = interned[at]!;
-			// An `opt(...)` column's absent value holds no text.
-			const value = valueIn(row, field, optional) as string | undefined;
+			const field = interned[at]!.name;
+			const value = internedText(row, interned[at]!);
 			if (value === undefined) continue;
 			const shared = this.#interner.acquire(value);
 			try {
@@ -550,8 +627,7 @@ export class TableCache implements CachedTable<CachedRow, object> {
 	/** Lets go of the interned values of `row`'s first `count` interned fields. */
 	#releaseFirst(row: CachedRow, count: number): void {
 		for (let at = 0; at < count; at++) {
-			const { name, optional } = this.#interned[at]!;
-			const value = valueIn(row, name, optional) as string | undefined;
+			const value = internedText(row, this.#interned[at]!);
 			if (value !== undefined) this.#interner.release(value);
 		}
 	}
@@ -664,14 +740,13 @@ export class TableCache implements CachedTable<CachedRow, object> {
 	async load(store: ChordStore, report: (error: unknown) => void, context: Context): Promise<void> {
 		this.#report = report;
 		const sql = this.#sql;
-		const definition = this.#definition;
-		const order = { columns: definition.key, direction: "asc" } as const;
+		const order = { columns: this.#loadOrder, direction: "asc" } as const;
 		await store.inLine(async () => {
 			let loaded = 0;
 			let after: SqliteValue[] | undefined;
 			for (;;) {
 				this.#assertLive();
-				const statement = sql.select(undefined, order, after, LOAD_PAGE, this.#physical);
+				const statement = sql.select(this.#loadWhere, order, after, LOAD_PAGE, this.#selected);
 				const page = await store.read(
 					(executor) => executor.all<{ [column: string]: SqliteValue }>(statement.sql, ...statement.params),
 					context,
@@ -681,7 +756,7 @@ export class TableCache implements CachedTable<CachedRow, object> {
 				loaded += page.length;
 				if (page.length < LOAD_PAGE) break;
 				const last = page.at(-1)!;
-				after = definition.key.map((column) => last[column]!);
+				after = order.columns.map((column) => last[column]!);
 			}
 			for (const ordered of this.#ordered.values()) ordered.settle();
 			chordMetrics(context.telemetry.metrics).counter("chord.cache.loaded").add(loaded);
@@ -852,12 +927,13 @@ export class TableCache implements CachedTable<CachedRow, object> {
 		if (where !== undefined && (typeof where !== "object" || where === null)) {
 			throw new Error(`${what}: where is an object of column values`);
 		}
-		for (const [name, value] of Object.entries(where ?? {})) {
+		// Its values in their stored form (a lone surrogate as U+FFFD): what a row holds and its SQL read binds.
+		const checked = Object.entries(where ?? {}).map(([name, value]) => {
 			const column = this.#cachedColumn(name, `${what}: where`);
 			if (column.type === "json") throw new Error(`${what}: where: column "${name}" is a json(...) column`);
-			checkScalar(column.type, value, `${what}: where: column "${name}"`);
-		}
-		return new EqKey(columns, where as { readonly [column: string]: CacheValue } | undefined, this.#interner);
+			return [name, checkScalar(column.type, value, `${what}: where: column "${name}"`)] as const;
+		});
+		return new EqKey(columns, Object.fromEntries(checked), this.heldTerms, this.#interner);
 	}
 
 	/** The table index a form mirrors (its SQL read uses it); none is refused, naming the columns it needs. */
@@ -896,9 +972,61 @@ function cachedColumns(definition: TableDefinition, spec: DeclaredSpec, label: s
 	return columns;
 }
 
+/**
+ * The `where` of a spec over table `definition`, checked: an object of non-`opt` `str`, `int` or `bool` columns of the
+ * table (cached or not, never a `host(...)` one), values of their types; each value also as stored.
+ */
+function cacheWhere(
+	definition: TableDefinition,
+	where: unknown,
+	what: string,
+): { readonly column: Column; readonly value: CacheValue; readonly stored: SqliteValue }[] {
+	if (where === undefined) return [];
+	if (typeof where !== "object" || where === null || Array.isArray(where)) {
+		throw new Error(`${what}: expected an object of column values`);
+	}
+	const entries = Object.entries(where);
+	if (entries.length === 0) throw new Error(`${what}: at least one column`);
+	return entries.map(([name, value]) => {
+		const column = definition.column(name, what);
+		if (column.optional || column.type === "num" || column.type === "json" || isHost(column)) {
+			throw new Error(`${what}: column "${name}" is not a non-opt str(), int() or bool() column`);
+		}
+		// Text in its stored form (a lone surrogate as U+FFFD), as SQLite holds and binds it.
+		const checked = checkScalar(column.type, value, `${what}: column "${name}"`);
+		return { column, value: checked, stored: toSqlite(checked) };
+	});
+}
+
+/** The load's condition of a `where`: its columns' equalities; none without one. */
+function loadCondition(
+	where: readonly { readonly column: Column; readonly value: CacheValue }[],
+): WhereNode | undefined {
+	if (where.length === 0) return undefined;
+	const terms = where.map(({ column, value }): WhereNode => ({ eq: [column.name, value] }));
+	return terms.length === 1 ? terms[0] : { and: terms };
+}
+
 /** Whether `column` is a `host(...)` column. */
 function isHost(column: Column): boolean {
 	return column.type === "str" && column.host !== undefined;
+}
+
+/**
+ * A text field a cache interns: a routed one (the key's, an index's, `intern`'s; an `opt(...)` one read by own
+ * presence), or a cached `str` column of the `where` (`value`), shared only where the row's own field holds that value.
+ */
+type InternedField =
+	| { readonly kind: "routed"; readonly name: string; readonly optional: boolean }
+	| { readonly kind: "where"; readonly name: string; readonly value: string };
+
+/**
+ * The text `row` holds in interned field `field`; `undefined`: none to share (an absent value, a record's other
+ * field).
+ */
+function internedText(row: CachedRow, field: InternedField): string | undefined {
+	if (field.kind === "routed") return valueIn(row, field.name, field.optional) as string | undefined;
+	return Object.hasOwn(row, field.name) && row[field.name] === field.value ? field.value : undefined;
 }
 
 /**

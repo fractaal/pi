@@ -12,6 +12,7 @@ import type { SqliteExecutor, SqliteValue } from "../sqlite/index.ts";
 import { chordMetrics } from "../telemetry.ts";
 import type { CacheChange, TableCache } from "./cache.ts";
 import { tellOwners } from "./cache-commit.ts";
+import { heldConditions } from "./cache-index.ts";
 import type { WhereNode } from "./expression.ts";
 import { quote, whereSql } from "./sql.ts";
 import type { StagedWrite, Step } from "./step.ts";
@@ -21,8 +22,9 @@ import type { StoreWrite } from "./writes.ts";
 /**
  * Stages, right before a bulk write to `table` (an `updateWhere` assigning `assigned`, or a `deleteWhere`:
  * `undefined`), the selection of the keys it changes: in the step, when a cache keeps the table current and the write
- * can change a cached column, the keys of the rows matching `where`, with the condition the write then uses (at its
- * search's cost).
+ * can change what it holds (a cached or `where` column), the keys of the rows matching `where`, with the condition the
+ * write then uses (at its search's cost). A write assigning no `where` column selects only the rows the cache keeps: a
+ * row outside its `where` stays outside, and deleting one changes no cache.
  */
 export function stageChangedKeys(
 	table: string,
@@ -35,16 +37,26 @@ export function stageChangedKeys(
 		apply: async (step) => {
 			const cache = step.cached(table);
 			if (cache === undefined || (assigned !== undefined && !cache.caches(assigned))) return NO_ITEMS;
-			await selectKeys(step, cache, where, key);
+			const kept = assigned === undefined || !cache.assignsWhere(assigned) ? cache.heldTerms : NO_ITEMS;
+			await selectKeys(step, cache, where, kept, key);
 			return NO_ITEMS;
 		},
 	};
 }
 
-/** Adds the keys of `cache`'s rows matching `where` (in the step's transaction) to the step's changed keys. */
-async function selectKeys(step: Step, cache: TableCache, where: WhereNode, key: readonly string[]): Promise<void> {
+/**
+ * Adds the keys of `cache`'s rows matching `where` and `kept` (the cache's `where` as stored, or none) to the step's
+ * changed keys, selected in the step's transaction.
+ */
+async function selectKeys(
+	step: Step,
+	cache: TableCache,
+	where: WhereNode,
+	kept: readonly (readonly [column: string, value: SqliteValue])[],
+	key: readonly string[],
+): Promise<void> {
 	const params: SqliteValue[] = [];
-	const condition = whereSql(where, params);
+	const condition = [whereSql(where, params), ...heldConditions(kept, params)].join(" AND ");
 	const rows = await step.all<{ readonly [column: string]: SqliteValue }>(
 		`SELECT ${key.map(quote).join(", ")} FROM ${quote(cache.table)} WHERE ${condition}`,
 		...params,
@@ -57,7 +69,10 @@ async function selectKeys(step: Step, cache: TableCache, where: WhereNode, key: 
 	}
 }
 
-/** Adds the keys of table `table`'s rows holding `value` in `column` to the step's changed keys, when it is cached. */
+/**
+ * Adds the keys of table `table`'s rows holding `value` in `column` to the step's changed keys, when it is cached: a
+ * host data delete's, so only the rows the cache keeps.
+ */
 export async function changedKeysOf(
 	step: Step,
 	table: string,
@@ -67,7 +82,7 @@ export async function changedKeysOf(
 ): Promise<void> {
 	const cache = step.cached(table);
 	if (cache === undefined) return;
-	await selectKeys(step, cache, { eq: [column, value] }, key);
+	await selectKeys(step, cache, { eq: [column, value] }, cache.heldTerms, key);
 }
 
 /** One step's changes to one cache, registered before its read-back starts (a failure midway releases what it took). */
@@ -144,10 +159,11 @@ export class CacheRefresh {
 
 /**
  * The changes of `keys` (stored values by identity) to `cache`: every key's final row read back by one statement in the
- * step's transaction, the keys bound as one JSON array (an absent row a deletion; a mapped cache's record of it), its
- * row before taken from the group's overlay or the adopted rows; a row equal in every cached column (a record in every
- * field) is no change. Each change is recorded in the group's overlay and appended to `changes` as it is made (its
- * row after interned), so a failure midway leaves what it took to be released. Counts the keys read back.
+ * step's transaction, the keys bound as one JSON array (an absent row, or one the cache's `where` leaves out, a
+ * deletion; a mapped cache's record of it), its row before taken from the group's overlay or the adopted rows; a row
+ * equal in every cached column (a record in every field) is no change. Each change is recorded in the group's overlay
+ * and appended to `changes` as it is made (its row after interned), so a failure midway leaves what it took to be
+ * released. Counts the keys read back.
  */
 async function readBack(
 	cache: TableCache,
@@ -156,8 +172,8 @@ async function readBack(
 	changes: CacheChange[],
 	context: Context,
 ): Promise<void> {
-	// A cached table the commit wrote without changing a cached key (an update of no cached column, a bulk write
-	// matching no row) reads nothing.
+	// A cached table the commit wrote without changing a cached key (an update of no cached or `where` column, a bulk
+	// write matching no kept row) reads nothing.
 	if (keys.size === 0) return;
 	// A key's identity is its values' JSON in key order (`EncodedKey.id`): the identities joined are the bound array.
 	let list = "";
@@ -177,7 +193,8 @@ async function readBack(
 		const known = cache.keyOfParams(params);
 		const pending = known === undefined ? undefined : group?.row(known);
 		const before = pending !== undefined ? pending.row : known === undefined ? undefined : cache.adopted(known);
-		const after = found === undefined ? undefined : cache.recordOf(found, context);
+		// A row its `where` leaves out is absent for the cache: one leaving it is a removal, one entering it an insert.
+		const after = found === undefined || !cache.holds(found) ? undefined : cache.recordOf(found, context);
 		if (after === undefined ? before === undefined : before !== undefined && cache.same(before, after)) continue;
 		if (after !== undefined) cache.intern(after);
 		const change: CacheChange = { key: cache.keyOfChange(known, after), before, after };

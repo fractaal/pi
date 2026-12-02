@@ -2,7 +2,8 @@
 // `byPrefix` row filed under every `/`-ending prefix with its own value, sibling paths apart, `where` keeping rows in
 // and out as their own columns change; declarations over the row's own cached columns only (no function, no uncached
 // or unindexable column, a table index to mirror); and each index's SQL read using the index it mirrors (plan tests,
-// no temporary B-tree for an ordered one), its prefix range ending at the next code point (supplementary-plane text);
+// no temporary B-tree for an ordered one; also under a cache's `where`, ERNDL-1390, its terms searching no index of
+// their own), its prefix range ending at the next code point (supplementary-plane text);
 // one-row entries (ERNDL-1380) held as a one-row map, a `Map` from the second row and one row again, and what each
 // form costs per row.
 
@@ -13,7 +14,7 @@ import { TableCache } from "../../src/store/cache.ts";
 import { CommitFeed } from "../../src/store/cache-commit.ts";
 import { mirroredIndex, OneRow, prefixesOf } from "../../src/store/cache-index.ts";
 import { Interner } from "../../src/store/interner.ts";
-import { cacheWorld, commit, expectExact, heapPerRow, Links, link, MAPPED, SPEC } from "./cache-world.ts";
+import { cacheWorld, commit, expectExact, heapPerRow, Links, link, MAPPED, SHOWN, SPEC } from "./cache-world.ts";
 
 describe("forms", () => {
 	it("byEq takes its columns and, last, its options; byPrefix its column and options", () => {
@@ -203,7 +204,7 @@ describe("declarations", () => {
 			{ indexes: { x: byEq("thing", { where: { shown: 1 } }) } },
 			"is not a bool value",
 		],
-		["no table index to mirror", { indexes: { x: byEq("shown") } }, "no table index starts with shown"],
+		["no table index to mirror", { indexes: { x: byEq("sort") } }, "no table index starts with sort"],
 		["a byEq of no column", { indexes: { x: byEq() } }, "byEq needs a column"],
 		[
 			"a prefix within equality no table index serves",
@@ -253,6 +254,28 @@ describe("declarations", () => {
 	});
 });
 
+describe("stored form", () => {
+	it("an index's own str where is compared in its stored form, as its SQL read binds it, with and without a cache's", async () => {
+		// A label cut by UTF-16 code units: its lone surrogate is stored (and bound) as U+FFFD.
+		const segment = "north\u{1F684}".slice(0, 6);
+		const counts: number[][] = [];
+		for (const where of [undefined, { shown: true }]) {
+			const world = await cacheWorld([link("w", "a", segment, 1)], {
+				...(where === undefined ? {} : { where }),
+				indexes: { hits: byEq("workspace", { where: { path: segment } }) },
+			});
+			const index = world.cache.index("hits");
+			const { sql, params } = index.statement(["w"]);
+			const rows = await world.store.read((executor) => executor.all(sql, ...params), context);
+			counts.push([world.cache.size, rows.length, index.get("w").size]);
+		}
+		expect(counts).toEqual([
+			[1, 1, 1],
+			[1, 1, 1],
+		]);
+	});
+});
+
 describe("plans", () => {
 	/** What SQLite's planner does with `statement`. */
 	async function plan(world: Awaited<ReturnType<typeof cacheWorld>>, statement: { sql: string; params: unknown[] }) {
@@ -276,6 +299,8 @@ describe("plans", () => {
 		["rows", SPEC],
 		["records", MAPPED],
 		["records of fewer columns", { ...MAPPED, columns: ["workspace", "thing", "path", "sort", "shown"] }],
+		// The cache's `where` adds its terms to every read; the table's index of it (by_shown) is not taken for them.
+		["the shown rows", SHOWN],
 	] as const;
 
 	it.each(specs)("every index's SQL read uses the index it mirrors (%s)", async (_, spec) => {
