@@ -136,6 +136,7 @@ function stubs(macGate: Promise<void>, down: Set<string>) {
 				),
 				failure: self.state(null),
 				machines: self.state({ kind: "signedOut" }),
+				refreshMachines: () => ({ kind: "signedOut" }),
 				warm: () => {},
 				listDirectory: async ({ env, path }: { env?: string; path: string }) => {
 					record("list", `${env ?? ""}:${path}`);
@@ -161,6 +162,8 @@ function stubs(macGate: Promise<void>, down: Set<string>) {
 					"sandboxStart",
 					"sandboxStop",
 					"sandboxResetDisk",
+					"enroll",
+					"install",
 				]),
 			}),
 		],

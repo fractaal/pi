@@ -61,6 +61,7 @@ function stubs(calls: Calls, role: "owner" | "guest" = "owner") {
 	const record = (name: string, args: unknown) => {
 		calls[name] = [...(calls[name] ?? []), args];
 	};
+	const noRadiusMachine = () => assert.fail("Radius machines are not used in this fixture");
 	let catalog: Cell<Session[]> | undefined;
 	const server: Stub[] = [
 		[
@@ -120,6 +121,9 @@ function stubs(calls: Calls, role: "owner" | "guest" = "owner") {
 					envs: self.state([{ name: "gpu", config: { type: "ssh", host: "gpu.example" }, sessions: 0 }]),
 					failure: self.state(null),
 					machines: self.state({ kind: "signedOut" }),
+					refreshMachines: () => ({ kind: "signedOut" }),
+					enroll: noRadiusMachine,
+					install: noRadiusMachine,
 					warm: () => {
 						record("warm", true);
 					},

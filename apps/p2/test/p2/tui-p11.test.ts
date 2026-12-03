@@ -370,6 +370,7 @@ function ownerStubs(calls: Calls) {
 	};
 	const cells: { notices?: Cell<{ id: number; time: number; source: string; message: string }[]> } = {};
 	const hostKey = { state: "unknown" as const, fingerprints: ["SHA256:abc"], lines: ["box ssh-ed25519 AAAA"] };
+	const noRadiusMachine = () => assert.fail("Radius machines are not used in this fixture");
 	const stubs: Stub[] = [
 		[
 			LogNotices,
@@ -434,6 +435,9 @@ function ownerStubs(calls: Calls) {
 				]),
 				failure: self.state(null),
 				machines: self.state({ kind: "signedOut" }),
+				refreshMachines: () => ({ kind: "signedOut" }),
+				enroll: noRadiusMachine,
+				install: noRadiusMachine,
 				test: ({ name }: { name: string }) => {
 					record("test", name);
 					return {
@@ -483,6 +487,10 @@ function ownerStubs(calls: Calls) {
 					{ id: "f2", port: 9000, url: "https://evil.example/phish" },
 				]),
 				radiusOrigin: self.state("https://radius.example"),
+				machine: noRadiusMachine,
+				machineAdd: noRadiusMachine,
+				machineRemove: noRadiusMachine,
+				machineSetPublic: noRadiusMachine,
 				add: (args: unknown) => {
 					record("addPort", args);
 				},
