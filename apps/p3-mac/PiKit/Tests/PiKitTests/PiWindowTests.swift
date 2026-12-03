@@ -2,9 +2,10 @@
 // an accessibility target while it is shown, and not while the cover is up (a `hello` in another version), as it is no
 // target for the pointer then; once it is shown again, it is one again. No key down, modifier or key release made while
 // the page is covered reaches it, also after it focused a field and with another web view (another data store's, as a
-// docked Web Inspector's) first in the window; the keys before and after do. One suite for every real window: each
-// points the process-wide user default `PiDataDirectory` at its own Pi across its waits (Astra, review round 20: two
-// suites running at once overwrote each other's).
+// docked Web Inspector's) first in the window; the keys before and after do. Each window is given its Pi
+// (`PiWindow(dataDirectory:)`), not through the process-wide user default `PiDataDirectory` (Astra, review round 20:
+// two tests setting it at once overwrote each other's); one suite, serialized, as the real windows take the keyboard
+// and the accessibility client's attention.
 import AppKit
 import Foundation
 import SwiftUI
@@ -31,16 +32,11 @@ import WebKit
 	private func inWindow(
 		_ pi: TestPi, _ body: @MainActor (NSWindow, NSView, WKWebView) async throws -> Void
 	) async throws {
-		let defaults = UserDefaults.standard
-		let previous = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-		defaults.setVolatileDomain(
-			previous.merging(["PiDataDirectory": pi.dataDirectory.path]) { $1 }, forName: UserDefaults.argumentDomain)
-		defer { defaults.setVolatileDomain(previous, forName: UserDefaults.argumentDomain) }
 		let window = NSWindow(
 			contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled, .fullSizeContentView],
 			backing: .buffered, defer: false)
 		window.isReleasedWhenClosed = false
-		let host = NSHostingView(rootView: PiWindow())
+		let host = NSHostingView(rootView: PiWindow(dataDirectory: pi.dataDirectory))
 		window.contentView = host
 		window.orderBack(nil)
 		defer {
@@ -131,15 +127,6 @@ import WebKit
 			try type("c", code: 8)
 			try await until("c typed") { try await page.evaluateJavaScript("window.typed.includes('c')") as? Bool == true }
 			#expect(try await page.evaluateJavaScript("window.typed") as? String == "ac")
-		}
-	}
-
-	/// Waits up to 10 s until `done` holds.
-	private func until(_ what: Comment, _ done: () async throws -> Bool) async throws {
-		let deadline = ContinuousClock.now + .seconds(10)
-		while try await !done() {
-			try #require(ContinuousClock.now < deadline, what)
-			try await Task.sleep(for: .milliseconds(10))
 		}
 	}
 }

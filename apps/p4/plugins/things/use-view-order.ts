@@ -1,12 +1,14 @@
-// The view order on the page (target §21): `useViewOrder(target, { where, asked })` gathers what decides which view a
-// target opens in (its workspace's `info`, or `Locate`'s row for a thing, person or group; the registries of views;
-// the inherited app) and answers the order's pick (`view-order.ts`); `useViewChoices(target, where)` answers the View
-// menu's list from the same facts, Settings last for a workspace or a thing. Every input is followed live, so a view
-// registered or gone, an Opens with changed, a revoke, or an app's registry changing re-decides at once. Hooks only:
-// the base bundle carries this file through `/v1/web`.
+// The view order on the page (target §21): `useViewOrder(owner, { where, asked })` gathers what decides which view a
+// target or home opens in (its workspace's `info`, or `Locate`'s row for a thing, person or group; the registries of
+// views; the inherited app; home's views and the install's default, `HomeDefault`) and answers the order's pick
+// (`view-order.ts`); `useViewChoices(owner, where)` answers the View menu's list from the same facts, Settings last for
+// a workspace or a thing. Every input is followed live, so a view registered or gone, an Opens with changed, a revoke,
+// an app's registry or the install's default changing re-decides at once. Hooks only: the base bundle carries this
+// file through `/v1/web`.
 
 import { type MessageData, withTicks } from "@earendil-works/p4/v1";
 import { type Target, useRegistry, useWatch } from "@earendil-works/p4/v1/web";
+import { HomeDefault } from "./home-default.ts";
 import { useInheritedAppEntry } from "./inherited-app.ts";
 import { useLocate } from "./lists-page.ts";
 import { locatedThing } from "./locate.ts";
@@ -20,6 +22,9 @@ import {
 	WorkspacePages,
 } from "./thing-page.ts";
 import {
+	type HomeFacts,
+	type HomeShowing,
+	orderHome,
 	orderParty,
 	orderThing,
 	orderWorkspace,
@@ -32,6 +37,7 @@ import {
 import {
 	type GroupEntry,
 	GroupViews,
+	HomeViews,
 	type HostedEntry,
 	type PersonEntry,
 	PersonViews,
@@ -40,9 +46,15 @@ import {
 } from "./views.ts";
 import { Workspace } from "./workspace.ts";
 
+/** Home as the owner of a view order and a View menu: `/`, whose views are the home views. */
+export type HomeOwner = { readonly kind: "home" };
+
+/** What a view order and a View menu are of: a target, or home. */
+export type ViewOwner = Target | HomeOwner;
+
 /**
- * A view the order picked, by what it shows: a workspace's (`app`: the inherited app), a thing's, a person's, a
- * group's.
+ * A view the order picked for a target, by what it shows: a workspace's (`app`: the inherited app), a thing's, a
+ * person's, a group's.
  */
 export type Shown =
 	| { readonly of: "workspace"; readonly entry: WorkspaceEntry; readonly app: boolean }
@@ -51,7 +63,7 @@ export type Shown =
 	| { readonly of: "group"; readonly entry: GroupEntry };
 
 /**
- * Which view `target` opens in: loading, denied (not present there; a thing the reader isn't let in on), a view, the
+ * Which view a target opens in: loading, denied (not present there; a thing the reader isn't let in on), a view, the
  * Settings face, or none (a person or group no view is registered for).
  */
 export type ViewPick =
@@ -61,17 +73,23 @@ export type ViewPick =
 	| { readonly kind: "settings" }
 	| { readonly kind: "none" };
 
+/** Where a view order resolves, and the view asked for there (the address's, a tab's), if any. */
+type ViewAsked = { readonly where: Where; readonly asked?: string | undefined };
+
 /** One entry of the View menu: a view by id and title, or the Settings face. */
 export type ViewChoice =
 	| { readonly kind: "view"; readonly view: string; readonly title: MessageData }
 	| { readonly kind: "settings" };
 
 /** Which view `target` opens in `where`, `asked` (the address's or a tab's view) where it is offered (see the head). */
-export function useViewOrder(
-	target: Target | undefined,
-	options: { readonly where: Where; readonly asked?: string | undefined },
-): ViewPick {
-	const facts = useFacts(target, options.asked);
+export function useViewOrder(target: Target | undefined, options: ViewAsked): ViewPick;
+/** Which home view `/` opens in, `asked` (the address's) where it is registered (see the head). */
+export function useViewOrder(home: HomeOwner | undefined, options: ViewAsked): HomeShowing;
+/** Which view `owner`, a target or home, opens in: a target's pick or home's, told apart by their tags. */
+export function useViewOrder(owner: ViewOwner | undefined, options: ViewAsked): ViewPick | HomeShowing;
+// One implementation: each fact's case answers its own owner's kind, a target's `ViewPick` or home's `HomeShowing`.
+export function useViewOrder(owner: ViewOwner | undefined, options: ViewAsked): ViewPick | HomeShowing {
+	const facts = useFacts(owner, options.asked);
 	switch (facts.kind) {
 		case "loading":
 		case "denied":
@@ -96,17 +114,19 @@ export function useViewOrder(
 			const ordered = orderParty(facts.facts);
 			return ordered.kind === "view" ? { kind: "view", shown: { of: "group", entry: ordered.entry } } : ordered;
 		}
+		case "home":
+			return orderHome(facts.facts);
 	}
 }
 
 /**
- * The View menu of `target` in `where`: the views it offers, each once (a workspace: the all-workspace views, its
+ * The View menu of `owner` in `where`: the views it offers, each once (a workspace: the all-workspace views, its
  * kind's own, the inherited app where its app shows it; a thing: its kind's, its interface's; a person or group:
- * theirs), then Settings for a workspace or a thing (a bare row's only choice, for a Manage ticks holder); `undefined`
- * while loading or denied.
+ * theirs; home: the home views), then Settings for a workspace or a thing (a bare row's only choice, for a Manage ticks
+ * holder); `undefined` while loading or denied.
  */
-export function useViewChoices(target: Target | undefined, where: Where): readonly ViewChoice[] | undefined {
-	const facts = useFacts(target, undefined);
+export function useViewChoices(owner: ViewOwner | undefined, where: Where): readonly ViewChoice[] | undefined {
+	const facts = useFacts(owner, undefined);
 	switch (facts.kind) {
 		case "loading":
 		case "denied":
@@ -122,10 +142,13 @@ export function useViewChoices(target: Target | undefined, where: Where): readon
 		case "person":
 		case "group":
 			return facts.facts.views.map(choice);
+		case "home":
+			// The menu enumerates the home views; the order reads them by id.
+			return [...facts.facts.views.values()].map(({ value }) => choice(value));
 	}
 }
 
-/** What the order picks from, gathered for `target`. */
+/** What the order picks from, gathered for `owner`. */
 type Facts =
 	| { readonly kind: "loading" }
 	| { readonly kind: "denied" }
@@ -140,7 +163,8 @@ type Facts =
 	| {
 			readonly kind: "group";
 			readonly facts: { readonly asked: string | undefined; readonly views: readonly GroupEntry[] };
-	  };
+	  }
+	| { readonly kind: "home"; readonly facts: HomeFacts };
 
 const LOADING = { kind: "loading" } as const;
 
@@ -149,25 +173,32 @@ const DENIED = { kind: "denied" } as const;
 const SETTINGS = { kind: "settings" } as const;
 
 /**
- * The facts of `target` (none: loading, nothing held): every hook is called for every target (a target's kind may
- * change between renders), each holding only what this target needs.
+ * The facts of `owner` (none: loading, nothing held): every hook is called for every owner (an owner's kind may
+ * change between renders), each holding only what it needs.
  */
-function useFacts(target: Target | undefined, asked: string | undefined): Facts {
-	const located = useLocate(target === undefined || target.kind === "workspace" ? undefined : locateArgs(target));
-	const bare = target?.kind === "thing" && locatedThing(located)?.letIn === false;
-	// A workspace target's own workspace; a bare row's, whose Manage ticks decide its Settings face.
-	const workspace = target?.kind === "workspace" || bare ? target.workspace : undefined;
+function useFacts(owner: ViewOwner | undefined, asked: string | undefined): Facts {
+	const located = useLocate(
+		owner === undefined || owner.kind === "workspace" || owner.kind === "home" ? undefined : locateArgs(owner),
+	);
+	const bare = owner?.kind === "thing" && locatedThing(located)?.letIn === false;
+	// A workspace owner's own workspace; a bare row's, whose Manage ticks decide its Settings face.
+	const workspace = owner?.kind === "workspace" || bare ? owner.workspace : undefined;
 	const hold = thingHoldOf(useThingHold(Workspace, workspace === undefined ? undefined : { workspace }));
-	const info = useWatch(hold.kind === "ready" && target?.kind === "workspace" ? hold.ref.info : undefined);
-	const app = useInheritedAppEntry(target?.kind === "workspace" ? target.workspace : undefined);
+	const info = useWatch(hold.kind === "ready" && owner?.kind === "workspace" ? hold.ref.info : undefined);
+	const app = useInheritedAppEntry(owner?.kind === "workspace" ? owner.workspace : undefined);
 	const workspacePages = useRegistry(WorkspacePages);
 	const wide = useRegistry(WorkspaceViews);
 	const thingPages = useRegistry(ThingPages);
 	const shared = useRegistry(InterfaceViews);
 	const persons = useRegistry(PersonViews);
 	const groups = useRegistry(GroupViews);
-	if (target === undefined) return LOADING;
-	switch (target.kind) {
+	const homes = useRegistry(HomeViews);
+	const homeDefault = useThingHold(HomeDefault, owner?.kind === "home" ? {} : undefined);
+	const watched = useWatch(homeDefault.kind === "ready" ? homeDefault.ref.view : undefined);
+	// A hold denied or refused gives no default: the first home view opens.
+	const installDefault = homeDefault.kind === "ready" ? watched : homeDefault.kind === "loading" ? undefined : null;
+	if (owner === undefined) return LOADING;
+	switch (owner.kind) {
 		case "workspace": {
 			if (hold.kind === "denied") return DENIED;
 			if (info === undefined || workspacePages === undefined || wide === undefined) return LOADING;
@@ -201,6 +232,9 @@ function useFacts(target: Target | undefined, asked: string | undefined): Facts 
 			if (located.kind !== "ready") return located;
 			if (groups === undefined) return LOADING;
 			return { kind: "group", facts: { asked, views: [...groups.values()].map(({ value }) => value) } };
+		case "home":
+			if (homes === undefined) return LOADING;
+			return { kind: "home", facts: { asked, installDefault, views: homes } };
 	}
 }
 

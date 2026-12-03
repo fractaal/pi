@@ -37,6 +37,7 @@ export {
 	useRoots,
 	useThings,
 	useWorkspacePeople,
+	useWorldView,
 } from "./lists-page.ts";
 export { type Names, useAgentName, useNames } from "./names.ts";
 export { useOpenWorkspace } from "./open-workspace.ts";
@@ -75,10 +76,20 @@ export {
 	workspacePage,
 } from "./thing-page.ts";
 export { KindMake, type KindMakeProps, ThingPart, type ThingPartProps } from "./thing-part.ts";
-export { type Shown, useViewChoices, useViewOrder, type ViewChoice, type ViewPick } from "./use-view-order.ts";
+export {
+	type HomeOwner,
+	type Shown,
+	useViewChoices,
+	useViewOrder,
+	type ViewChoice,
+	type ViewOwner,
+	type ViewPick,
+} from "./use-view-order.ts";
+export type { HomeShowing } from "./view-order.ts";
 export {
 	type GroupViewProps,
 	groupView,
+	type HomeView,
 	type HomeViewProps,
 	homeView,
 	type PersonViewProps,

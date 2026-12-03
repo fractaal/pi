@@ -13,6 +13,7 @@ import {
 	type MessageData,
 	type ParamsOf,
 	type Reference,
+	type RefState,
 	type TableItem,
 } from "@earendil-works/p4/v1";
 import {
@@ -199,13 +200,14 @@ export function useWorkspace(workspace: string): ThingHold<typeof Workspace> {
 /**
  * One hold as the things layer's hooks read it: loading; denied (no access there, or gone), with why; refused (the
  * host refused the hold itself: params its schema refuses, a contract it doesn't know; reported once, never a throw);
- * or ready with its live reference.
+ * or ready with its live reference and the reference's state now (live, or loading again after it was: a hook that
+ * sends the object something it keeps, as a searched list its query, sends it again at each live state).
  */
 export type HoldAnswer<C extends Contract> =
 	| { readonly kind: "loading" }
 	| { readonly kind: "denied"; readonly error: unknown }
 	| { readonly kind: "refused"; readonly error: unknown }
-	| { readonly kind: "ready"; readonly ref: Reference<C> };
+	| { readonly kind: "ready"; readonly ref: Reference<C>; readonly state: RefState };
 
 /** `held` as a hook that shows no error answers it: a refusal is a denial there (it was reported). */
 export function thingHoldOf<C extends Contract>(held: HoldAnswer<C>): ThingHold<C> {
@@ -229,7 +231,7 @@ export function useThingHold<C extends Contract>(Type: C, params: ParamsOf<C> | 
 	const live = useLive(ref as LiveRef | undefined);
 	if (outcome.kind === "refused") return { kind: "refused", error: outcome.error };
 	if (ref === undefined || state === undefined) return LOADING;
-	if (live !== undefined) return { kind: "ready", ref };
+	if (live !== undefined) return { kind: "ready", ref, state };
 	switch (state.kind) {
 		case "loading":
 			return LOADING;
@@ -241,7 +243,7 @@ export function useThingHold<C extends Contract>(Type: C, params: ParamsOf<C> | 
 		case "ended":
 			return { kind: "denied", error: state.error };
 		case "live":
-			return { kind: "ready", ref };
+			return { kind: "ready", ref, state };
 	}
 }
 
@@ -315,6 +317,11 @@ export type WorkspacePageParts<W extends WorkspaceKind, Rs extends readonly unkn
 	readonly title: MessageData;
 	readonly Icon: ComponentType;
 	readonly Make?: ComponentType<MakeProps<InputOf<W>>>;
+	/**
+	 * The line a fixed thing's Settings shows under its name, saying why it can't be removed, moved or linked elsewhere
+	 * ("Part of this session: ..."; target §8, "Fixed things"); the things layer's generic line when left out.
+	 */
+	readonly fixedLine?: MessageData;
 } & (ViewIdsOf<W>["length"] extends 0
 	? { readonly views?: WorkspaceKindViews<W, Rs> }
 	: { readonly views: WorkspaceKindViews<W, Rs> });
@@ -330,6 +337,7 @@ export type WorkspacePage = {
 	readonly title: MessageData;
 	readonly Icon: ComponentType;
 	readonly Make?: ComponentType<MakeProps<unknown>>;
+	readonly fixedLine?: MessageData;
 	readonly views: readonly OwnView[];
 	readonly app: string | undefined;
 };
@@ -341,15 +349,16 @@ export const WorkspacePages = defineRegistry<readonly WorkspacePage[], ReadonlyM
 );
 
 /**
- * Tells the page how to name, make and show workspaces of workspace kind `Kind` (target §8). A kind declaring an app
- * view must register it here, without a route of its own (an author's error otherwise: it fails the facet's load).
+ * Tells the page how to name, make and show workspaces of workspace kind `Kind` (target §8), and how its fixed things'
+ * Settings word why they stay (`fixedLine`). A kind declaring an app view must register it here, without a route of its
+ * own (an author's error otherwise: it fails the facet's load).
  */
 export function workspacePage<W extends WorkspaceKind, const Rs extends readonly unknown[]>(
 	self: FacetSelf,
 	Kind: W,
 	parts: WorkspacePageParts<W, Rs>,
 ): void {
-	const { title, Icon, Make } = parts;
+	const { title, Icon, Make, fixedLine } = parts;
 	const given = (parts.views ?? []) as readonly WorkspaceKindView<unknown>[];
 	checkViews(Kind.name, "workspacePage", Kind.info.views ?? [], given);
 	const views = given.map(ownView);
@@ -361,6 +370,7 @@ export function workspacePage<W extends WorkspaceKind, const Rs extends readonly
 		title,
 		Icon,
 		...(Make === undefined ? {} : { Make: Make as ComponentType<MakeProps<unknown>> }),
+		...(fixedLine === undefined ? {} : { fixedLine }),
 		views,
 		app,
 	};

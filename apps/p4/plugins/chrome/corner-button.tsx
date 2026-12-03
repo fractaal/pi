@@ -5,7 +5,7 @@
 // failed Sign out shows under Sign out, in the menu on a wide viewport (it stays open), in the sheet on a phone.
 
 import { IconButton, Menu } from "@earendil-works/elanor-react";
-import { MenuIcon, navigate, targetPath, useAction, useMessages, useSheet } from "@earendil-works/p4/v1/web";
+import { MenuIcon, navigate, targetPath, useAction, useMessages, usePopup, useSheet } from "@earendil-works/p4/v1/web";
 import { AccountItems } from "./account-menu.tsx";
 import { type Crumbs, ownerName } from "./breadcrumb.tsx";
 import styles from "./corner-button.module.css";
@@ -26,7 +26,13 @@ export function PhoneCorner({ crumbs, menu }: CornerProps) {
 	return (
 		<>
 			<div className={styles.corner}>
-				<IconButton aria-label={t("menu")} data-corner-button="phone" onClick={() => sheet.open("places")}>
+				<IconButton
+					aria-label={t("menu")}
+					className={styles.touch}
+					data-corner-button="phone"
+					hierarchy="secondary"
+					onClick={() => sheet.open("places")}
+				>
 					<MenuIcon />
 				</IconButton>
 			</div>
@@ -47,10 +53,14 @@ export function PhoneCorner({ crumbs, menu }: CornerProps) {
 export function DesktopCorner({ crumbs, menu }: CornerProps) {
 	const { t } = useMessages(messages);
 	const action = useAction();
+	const popup = usePopup();
 	return (
 		<div className={styles.corner}>
-			<Menu.Root>
-				<Menu.Trigger data-corner-button="desktop" render={<IconButton aria-label={t("menu")} />}>
+			<Menu.Root {...popup}>
+				<Menu.Trigger
+					data-corner-button="desktop"
+					render={<IconButton aria-label={t("menu")} hierarchy="secondary" />}
+				>
 					<MenuIcon />
 				</Menu.Trigger>
 				<Menu.Portal>

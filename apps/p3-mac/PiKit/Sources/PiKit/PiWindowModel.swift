@@ -33,6 +33,8 @@ final class PiWindowModel {
 	/// The run whose sign-in is under way, if any: a load failing meanwhile (one a run given up started, say) starts no
 	/// second sign-in in that run; the one under way loads the root.
 	@ObservationIgnored private var signingIn: Int?
+	/// The run whose last sign-in has shown no page yet.
+	@ObservationIgnored private var unshown: Int?
 
 	let page: WebPage
 	/// The Pi's own data store, and its cookies.
@@ -41,11 +43,11 @@ final class PiWindowModel {
 	@ObservationIgnored private let channel: CommandChannel
 	@ObservationIgnored private let bridge: HostBridge
 	@ObservationIgnored private let navigation: PageNavigation
-	@ObservationIgnored private let dialogs = PageDialogs()
+	@ObservationIgnored let dialogs = PageDialogs()
 	@ObservationIgnored private let tracker = ChromeTracker()
-	@ObservationIgnored private var forwarder: FullScreenClickForwarder?
+	@ObservationIgnored private(set) var forwarder: FullScreenClickForwarder?
 	@ObservationIgnored private(set) var drag: TitlebarDrag?
-	@ObservationIgnored private var keyboard: PageKeyboard?
+	@ObservationIgnored private(set) var keyboard: PageKeyboard?
 	@ObservationIgnored private weak var window: NSWindow?
 	@ObservationIgnored private var closing: NSObjectProtocol?
 
@@ -87,7 +89,11 @@ final class PiWindowModel {
 		guard self.window !== window else { return }
 		if self.window != nil { detach() }
 		self.window = window
-		dialogs.window = window
+		// No window tabs until the app draws its own (ERNDL-1207): a tab bar grows the bar the titlebar area is measured
+		// from, and its tabs would be the page's to answer for (Opus, review round 25). The app turns automatic tabbing
+		// off before its first window (PiApp.swift: windows tabbed before their model is attached stay so, Opus, review
+		// round 26); this window never joins one either.
+		window.tabbingMode = .disallowed
 		// The window keeps the system's background: one of its own (the page's colour) makes AppKit paint the bar's row
 		// opaque over a full-screen window, also in the transparent mode (measured, 2026-11-28). The cover hides the
 		// window until the page is ready.
@@ -107,6 +113,13 @@ final class PiWindowModel {
 		forwarder?.stop()
 		drag?.stop()
 		keyboard?.stop()
+		// Dropped, not only stopped: an answer or a state change coming before the run ends reaches none of them
+		// (Opus, review round 21), nor does a page's dialog come to the closed window (Astra, review round 22: a
+		// fetch's `alert` after the close began a sheet on it).
+		forwarder = nil
+		drag = nil
+		keyboard = nil
+		dialogs.window = nil
 		tracker.detach()
 		if let closing { NotificationCenter.default.removeObserver(closing) }
 		closing = nil
@@ -135,6 +148,14 @@ final class PiWindowModel {
 		cutOff = nil
 		bridge.origin = nil
 		navigation.origin = nil
+		// The Pi answered the last sign-in but its page never came (unreachable though the channel answers): asked
+		// again after a pause, as a Pi that does not answer; at once, each try would spend an owner link (the Windows
+		// app's review round 3).
+		if unshown == run {
+			apply(.noPi)
+			try? await Task.sleep(for: .seconds(1))
+			guard !Task.isCancelled, run == runs else { return }
+		}
 		var refused = false
 		while !Task.isCancelled {
 			do {
@@ -144,6 +165,7 @@ final class PiWindowModel {
 				guard !Task.isCancelled, run == runs else { return }
 				bridge.origin = found.origin
 				navigation.origin = found.origin
+				unshown = run
 				apply(.signedIn(root: found.origin, measured: tracker.current != nil))
 				return
 			} catch OwnerSignInError.refused where !refused {
@@ -161,7 +183,8 @@ final class PiWindowModel {
 
 	private func measured(_ areas: SafeAreas) {
 		forwarder?.area = areas.titlebarArea
-		followCover()
+		// The values before the drag's area (`apply` follows the cover): the page's answers come from its new layout
+		// (Opus, review round 28).
 		bridge.update(areas)
 		apply(.measured)
 	}
@@ -173,6 +196,7 @@ final class PiWindowModel {
 		// whoever develops the app reads (`log stream --level info --predicate 'subsystem == "com.earendil.pi"'`).
 		if next != state { Self.log.info("window: \(next.description, privacy: .public)") }
 		state = next
+		if state.isShown { unshown = nil }
 		followCover()
 		for effect in effects {
 			switch effect {
@@ -193,6 +217,8 @@ final class PiWindowModel {
 					case .startedProvisionalNavigation:
 						apply(.navigationStarted)
 					case .committed:
+						// The document before is gone, with its dialogs.
+						dialogs.cancelOpen()
 						// Asks the document for `ready`, with a new number only it can answer with, which the state
 						// waits for. None before the window was measured, and no document commits before that.
 						guard let document = bridge.show() else { break }
@@ -250,9 +276,17 @@ final class PiWindowModel {
 
 	/// Follows whether the page is on screen: the window's drag gets the titlebar area while it is, and none while it
 	/// is covered (no page answers about the pointer then, and the window drags as any: from the page's side, the
-	/// pointer left the area); the keyboard is held from a covered page.
+	/// pointer left the area); the keyboard is held from a covered page. The page's dialogs come to the window only
+	/// while a document of the signed-in Pi committed, shown or not (one may ask before it is `ready`); a sign-in drops
+	/// the document before, whose dialogs are answered with cancel and none comes any more (Astra, review rounds 25
+	/// and 26: the document of a Pi that went away opened one over the cover).
 	private func followCover() {
 		drag?.area = state.isShown ? tracker.current?.titlebarArea ?? .zero : .zero
 		keyboard?.follow(shown: state.isShown)
+		switch state {
+		case .shown: dialogs.window = window
+		case .loading(let loading): dialogs.window = loading.document == nil ? nil : window
+		case .signingIn, .waitingForPi, .measuring: dialogs.window = nil
+		}
 	}
 }

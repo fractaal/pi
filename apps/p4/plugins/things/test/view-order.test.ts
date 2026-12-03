@@ -2,22 +2,25 @@
 // Opens with, the inherited app only where its app shows the workspace, its own view, Settings); an asked id counts
 // only where it is offered; inside a host the inherited app isn't picked (but stays offered) and a view that never
 // nests is skipped at every step; loading while the inherited app is. A thing: asked, Opens with, its kind's first,
-// its interface's first, Settings. A person or group: asked, the first, else none. The View menu's list: each id once,
-// in its order.
+// its interface's first, Settings. A person or group: asked, the first, else none. Home: asked, the install's default,
+// the first home view by plugin name, else none; a valid asked one decides while the default loads, nothing else does.
+// The View menu's list: each id once, in its order.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import "@earendil-works/p4/v1";
 import type { HostedThingProps } from "../thing-page.ts";
 import {
+	type HomeFacts,
 	type InheritedApp,
+	orderHome,
 	orderParty,
 	orderThing,
 	orderWorkspace,
 	type WorkspaceFacts,
 	workspaceChoices,
 } from "../view-order.ts";
-import type { HostedEntry, PersonEntry, WorkspaceEntry } from "../views.ts";
+import type { HomeEntry, HostedEntry, PersonEntry, WorkspaceEntry } from "../views.ts";
 
 /** A view entry with `view` as its id. */
 function entry<P>(view: string, nests = true): HostedEntry<P> {
@@ -128,5 +131,67 @@ describe("the order of a person or a group", () => {
 		assert.equal(picked(orderParty({ asked: "people.card", views })), "people.card");
 		assert.equal(picked(orderParty({ asked: "gone", views })), "people.person");
 		assert.equal(picked(orderParty({ asked: undefined, views: [] })), "none");
+	});
+});
+
+/** A home view with `view` as its id. */
+function home(view: string): HomeEntry {
+	return { view, title: { namespace: "test", key: view, params: [] }, View: () => null, route: undefined };
+}
+
+/** Home views as the registry composes them: by id, in plugin order. */
+function byId(...entries: readonly HomeEntry[]): ReadonlyMap<string, { readonly value: HomeEntry }> {
+	return new Map(entries.map((value) => [value.view, { value }]));
+}
+
+describe("the order of home", () => {
+	const views = byId(home("things.admin"), home("apps.switcher"));
+	const of = (over: Partial<HomeFacts>) =>
+		picked(orderHome({ asked: undefined, installDefault: null, views, ...over }));
+
+	it("takes the asked one, then the install's default, then the first by plugin name", () => {
+		assert.equal(of({ asked: "apps.switcher", installDefault: "things.admin" }), "apps.switcher");
+		assert.equal(of({ installDefault: "apps.switcher" }), "apps.switcher");
+		assert.equal(of({}), "things.admin");
+	});
+
+	it("skips an asked id and a default no home view has", () => {
+		assert.equal(of({ asked: "gone", installDefault: "apps.switcher" }), "apps.switcher");
+		assert.equal(of({ asked: "gone", installDefault: "gone" }), "things.admin");
+	});
+
+	it("waits for the install's default only without a valid asked view", () => {
+		assert.equal(of({ asked: "apps.switcher", installDefault: undefined }), "apps.switcher");
+		assert.equal(of({ installDefault: undefined }), "loading");
+		assert.equal(of({ asked: "gone", installDefault: undefined }), "loading");
+	});
+
+	it("is none with no home view, whatever the address and the default name", () => {
+		assert.equal(picked(orderHome({ asked: "things.admin", installDefault: "things.admin", views: byId() })), "none");
+	});
+
+	// Astra, rw-1254h round 1, should 4: each step is one keyed read, never a walk of the home views.
+	it("reads the home views by id: no other entry is looked at", () => {
+		let reads = 0;
+		const counted = (view: string): HomeEntry => ({
+			get view() {
+				reads += 1;
+				return view;
+			},
+			title: { namespace: "test", key: view, params: [] },
+			View: () => null,
+			route: undefined,
+		});
+		const many = new Map(
+			Array.from({ length: 100 }, (_, i) => [`home.${i}`, { value: counted(`home.${i}`) }] as const),
+		);
+		const asked = orderHome({ asked: "home.99", installDefault: null, views: many });
+		const fallback = orderHome({ asked: "gone", installDefault: "home.42", views: many });
+		const first = orderHome({ asked: undefined, installDefault: null, views: many });
+		assert.equal(reads, 0);
+		// Compared by identity (`Object.is`): no comparison reads an id either.
+		assert.equal(asked.kind === "shown" ? asked.entry : undefined, many.get("home.99")?.value);
+		assert.equal(fallback.kind === "shown" ? fallback.entry : undefined, many.get("home.42")?.value);
+		assert.equal(first.kind === "shown" ? first.entry : undefined, many.get("home.0")?.value);
 	});
 });

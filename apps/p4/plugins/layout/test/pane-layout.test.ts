@@ -1,18 +1,24 @@
 // The pane layout in a browser (`pane-layout.tsx`, `pane-splits.tsx`, `tab-bar.tsx`, `pane-chips.tsx`), nested: the
-// test app's tabs host (`test/plugins/test-app/`) shows a tab whose view is itself a layout of two panes. A tab
-// dragged to a group's edge splits that group, in its own layout only; a tab dragged out over the outer layout
-// changes neither; a drag from outside a layout is taken where the host accepts outside drops; the close menu's
-// "Close others" and a middle click close through the host; an overflowing tab bar's "+n" menu lists the hidden tabs and
-// shows one picked. A drag changes the arrangement only: dragging the focused
-// tab or another one to a group's edge adds no history entry and keeps the focus (the address). Skipped without
+// test app's tabs host (`test/plugins/test-app/`) shows a tab whose view is itself a layout of two panes. A tab dragged
+// to a group's edge splits that group, in its own layout only; a tab dragged out over the outer layout changes neither;
+// a drag from outside a layout is taken where the host accepts outside drops; the close menu's "Close others" and a
+// middle click close through the host ("Close to the right" offered only with a tab to the right); an overflowing tab
+// bar's "+n" menu lists the hidden tabs and shows one picked, the pick one push in its click ("Close others" keeping
+// the focused tab moves nothing). A drag changes the arrangement only: dragging the focused tab or another one to a
+// group's edge adds no history entry and keeps the focus (the address). A bar reads each pane a bounded number of
+// times, however many tabs it has. Its form is the viewport's: only ever chips on a phone and splits on a desktop,
+// from the first render (every form recorded; light and dark), following the viewport across 48rem; a pane's body is
+// the query container of the view in it (a view's `@container` rule follows its pane, in both forms). Skipped without
 // `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Source } from "@earendil-works/p4/v1";
-import { BROWSER_SKIP, DESKTOP, type OpenedPage, openPage } from "@earendil-works/p4/v1/testing";
+import { BROWSER_SKIP, DESKTOP, type OpenedPage, openPage, PHONE, SHOTS } from "@earendil-works/p4/v1/testing";
 import { ThingsStore } from "../../things/contract.server.ts";
-import { at, paging } from "../../things/test/test-app-page.ts";
+import { attributeValues, LOOKS, recordAttribute } from "../../things/test/page-world.ts";
+import { at, historyMoves, paging, recordHistory } from "../../things/test/test-app-page.ts";
 
 const BY: Source = { kind: "plugin", plugin: "test" };
 
@@ -39,6 +45,7 @@ async function nested(fn: (page: OpenedPage, ids: { readonly A: string; readonly
 			await store.putParty({ workspace: A, party: { kind: "person", person: "anna" }, source: BY }, ctx);
 			return { A, C, D };
 		}, context);
+		await recordHistory(page);
 		await page.open(`/w/${ids.A}/${ids.C}~test-app.items?view=test-app.tabs`);
 		await page.browser.wait(`document.querySelector("[data-items] [data-pane-tab='p2']") !== null`);
 		await fn(page, ids);
@@ -105,9 +112,11 @@ describe("nested pane layouts", { skip: BROWSER_SKIP }, () => {
 			const hidden = await page.browser.evaluate<string>(
 				`document.querySelector("[data-pane-hidden]").dataset.paneHidden`,
 			);
+			const before = (await historyMoves(page)).length;
 			await page.browser.click(`[data-pane-hidden="${hidden}"]`);
 			await page.browser.wait(`location.pathname === ${JSON.stringify(`/w/${A}/${hidden}~test-app.wide`)}`);
 			await page.browser.wait(`document.querySelector('[data-pane-tab="${hidden}"][data-active]') !== null`);
+			assert.deepEqual((await historyMoves(page)).slice(before), ["pushState"]);
 		});
 	});
 
@@ -117,10 +126,32 @@ describe("nested pane layouts", { skip: BROWSER_SKIP }, () => {
 				`(() => { const tab = document.querySelector("[data-items] [data-pane-tab='p1']"); const r = tab.getBoundingClientRect(); tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`,
 			);
 			await page.browser.wait(`document.querySelector("[data-pane-menu='p1']") !== null`);
+			// p2, closable, is to p1's right: Close to the right is offered.
+			assert.equal(
+				await page.browser.evaluate(
+					`[...document.querySelectorAll("[data-pane-menu='p1'] [role='menuitem']")].find((item) => item.textContent === "Close to the right").hasAttribute("data-disabled")`,
+				),
+				false,
+			);
+			const before = (await historyMoves(page)).length;
 			await page.browser.evaluate(
 				`[...document.querySelectorAll("[data-pane-menu='p1'] [role='menuitem']")].find((item) => item.textContent === "Close others").click()`,
 			);
 			await page.browser.wait(`document.querySelector("[data-items] [data-pane-tab='p2']") === null`);
+			assert.deepEqual((await historyMoves(page)).slice(before), [], "the focused tab stays: no move");
+			// The last tab has none to its right.
+			await page.browser.evaluate(
+				`(() => { const tab = document.querySelector("[data-items] [data-pane-tab='p1']"); const r = tab.getBoundingClientRect(); tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`,
+			);
+			await page.browser.wait(`document.querySelector("[data-pane-menu='p1']") !== null`);
+			assert.equal(
+				await page.browser.evaluate(
+					`[...document.querySelectorAll("[data-pane-menu='p1'] [role='menuitem']")].find((item) => item.textContent === "Close to the right").hasAttribute("data-disabled")`,
+				),
+				true,
+			);
+			await page.browser.escape();
+			await page.browser.wait(`document.querySelector("[data-pane-menu='p1']") === null`);
 			await page.browser.evaluate(
 				`document.querySelector("[data-items] [data-pane-tab='p1'] [role='tab']").dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 1 }))`,
 			);
@@ -157,6 +188,106 @@ describe("a drag and the history", { skip: BROWSER_SKIP }, () => {
 				assert.deepEqual(await page.browser.history(), before, pane);
 				assert.equal(await page.browser.evaluate(`document.querySelector("[data-items]").dataset.focused`), "p1");
 			}
+		});
+	});
+});
+
+describe("the layout's form by the viewport", { skip: BROWSER_SKIP }, () => {
+	for (const { viewport, colorScheme } of LOOKS) {
+		const form = viewport.phone ? "chips" : "split";
+		const look = `${viewport.phone ? "phone" : "desktop"}, ${colorScheme}`;
+		it(`is only ever ${form} on a ${look}, from its first render`, async () => {
+			await paging(
+				"anna",
+				async (page, { C }) => {
+					await recordAttribute(page, "data-form");
+					await page.open(`/w/${C}/p1?view=test-app.items`);
+					const shown = viewport.phone ? `[data-pane-chip="p1"]` : `[data-pane-tab="p1"]`;
+					await page.browser.wait(`document.querySelector('[data-items] ${shown}') !== null`);
+					assert.deepEqual(await attributeValues(page, "data-form"), [form], "every form the layout took");
+					await page.browser.screenshot(join(SHOTS, `pane-layout-form-${look.replace(", ", "-")}.png`));
+				},
+				{ viewport, colorScheme },
+			);
+		});
+	}
+
+	it("follows the viewport across 48rem: a desktop's splits turn to chips on a phone's width, and back", async () => {
+		await paging("anna", async (page, { C }) => {
+			await page.open(`/w/${C}/p1?view=test-app.items`);
+			await page.browser.wait(`document.querySelector('[data-items] [data-form="split"]') !== null`);
+			await page.browser.size(PHONE);
+			await page.browser.wait(
+				`document.querySelector('[data-items] [data-form="chips"] [data-pane-chip="p1"]') !== null`,
+			);
+			await page.browser.size(DESKTOP);
+			await page.browser.wait(
+				`document.querySelector('[data-items] [data-form="split"] [data-pane-tab="p1"]') !== null`,
+			);
+		});
+	});
+});
+
+describe("a pane as the query container of its view", { skip: BROWSER_SKIP }, () => {
+	// Opus, rw-1311v round 1: a view's `@container` rule resolved against the whole grid, not its pane.
+	for (const viewport of [DESKTOP, PHONE])
+		it(`a view's container query follows its pane's width, not the grid's (${viewport.phone ? "chips" : "splits"})`, async () => {
+			await paging(
+				"anna",
+				async (page, { C }) => {
+					await page.open(`/w/${C}/p1?view=test-app.items`);
+					await page.browser.wait(`document.querySelector("[data-items] [data-pane-body] [data-item]") !== null`);
+					const seen = await page.browser.evaluate(`(() => {
+						const sheet = new CSSStyleSheet();
+						sheet.replaceSync("[data-items] [data-pane-body] { width: 200px; flex: none; }"
+							+ " @container (width > 600px) { [data-items] [data-item] { --seen: wide; } }"
+							+ " @container (width < 300px) { [data-items] [data-item] { --seen: pane; } }");
+						document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+						return getComputedStyle(document.querySelector("[data-items] [data-item]")).getPropertyValue("--seen");
+					})()`);
+					assert.equal(seen, "pane", "the query follows the pane");
+				},
+				{ viewport },
+			);
+		});
+});
+
+/** What the page runs before its own scripts: every keyed read of a pane `cost-<i>` counted (`paneReads`). */
+const COUNT_READS = `window.paneReads = 0; {
+	const get = Map.prototype.get;
+	Map.prototype.get = function (key) {
+		const found = get.call(this, key);
+		if (typeof key === "string" && key.startsWith("cost-") && found?.closable === true) window.paneReads += 1;
+		return found;
+	};
+}`;
+
+describe("a tab bar's cost", { skip: BROWSER_SKIP }, () => {
+	// Astra, ERNDL-1271 polish round 1: each tab's close lists were built for every tab at every render (n² reads).
+	it("reads each pane a bounded number of times, not once per other tab: its close lists are made at the click", async () => {
+		await paging("anna", async (page, { A, person }) => {
+			await page.browser.call("Page.addScriptToEvaluateOnNewDocument", { source: COUNT_READS });
+			const reads = async (n: number): Promise<number> => {
+				const keys = Array.from({ length: n }, (_, i) => `cost-${i}`);
+				const grid = {
+					tree: { kind: "group", id: "g1", tabs: keys, active: keys[0] },
+					tabs: Object.fromEntries(keys.map((key) => [key, { piece: [], view: "test-app.wide" }])),
+				};
+				// Stored before anything on the page reads it, then read by a new document (counted from its start).
+				await page.open("/");
+				await page.browser.evaluate(
+					`localStorage.setItem(${JSON.stringify(`p4.grid.${person.anna}.tabs.${A}`)}, ${JSON.stringify(JSON.stringify({ lastUse: Date.now(), grid }))})`,
+				);
+				// No tab focused by the address: the host writes nothing before it read the stored grid.
+				await page.open(`/w/${A}?view=test-app.tabs`);
+				await page.browser.reload();
+				await page.browser.wait(`document.querySelectorAll("[data-pane-tabs] [data-pane-tab]").length === ${n}`);
+				return page.browser.evaluate<number>("window.paneReads");
+			};
+			const counted = await reads(64);
+			// A few reads a tab for each of the bar's renders (142 here; a read per pair of tabs made 10,209):
+			// bounded by a read a tab for each of up to 16 renders, which a load may add.
+			assert.ok(counted > 0 && counted <= 16 * 64, `64 tabs: ${counted} reads`);
 		});
 	});
 });
