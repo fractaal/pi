@@ -54,7 +54,10 @@ export type Made = {
 	readonly showsThings?: boolean;
 	/** A workspace's: whether people from above show at first, from `making`'s answer (its kind's when left out). */
 	readonly showsPeople?: boolean;
-	/** A thing's: whether it is a fixed thing of the workspace it is made in (target §8, "Fixed things"). */
+	/**
+	 * A thing's: whether it is a fixed thing of the workspace it is made in (target §8, "Things a workspace is made
+	 * with").
+	 */
 	readonly fixed: boolean;
 	/** The plugin of its kind: the source of what the make puts in. */
 	readonly plugin: string;
@@ -467,6 +470,19 @@ export class TreeWrites {
 		return lineOf(this.#c, workspace).kind === "live";
 	}
 
+	/**
+	 * Whether `workspace` is one of `cut` (workspaces whose lines a removal just cut) or below one, as the store's
+	 * caches have it: a keyed walk up its path, which ends at the first missing line (a cut one's, or none).
+	 */
+	isUnder(workspace: string, cut: ReadonlySet<string>): boolean {
+		for (let at = workspace; at !== ""; ) {
+			const line = this.#c.workspaces.get({ workspace: at });
+			if (line === undefined) return cut.has(at);
+			at = line.parent;
+		}
+		return false;
+	}
+
 	/** Throws (`invalid`) unless `workspace` and every workspace on its path exist (`mustBeLive`, the store's caches). */
 	mustBeWorkspace(workspace: string): void {
 		mustBeLive(this.#c, workspace);
@@ -727,7 +743,7 @@ export function putPartyRefusal(c: Reads, { workspace, party }: { readonly works
 	placeParty(c, workspace, party);
 }
 
-/** The refusal of an unlink or a move of a fixed thing (target §8, "Fixed things"). */
+/** The refusal of an unlink or a move of a fixed thing (target §8, "Things a workspace is made with"). */
 function fixedStays(thing: string): Error {
 	return invalid("args", `things: ${thing} is fixed in its workspace`, { message: messages.message("fixedStays") });
 }

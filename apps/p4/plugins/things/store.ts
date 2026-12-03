@@ -69,7 +69,7 @@ import { catalogOf } from "./makes.ts";
 import { modelOffered } from "./model-offered.ts";
 import { MarkWrites } from "./my-marks.ts";
 import { OneSeeding } from "./one.ts";
-import { type MadeNow, PendingMakesRun } from "./pending-makes.ts";
+import { type MadeAs, type MadeNow, PendingMakesRun } from "./pending-makes.ts";
 import {
 	addToGroupRefusal,
 	GroupColumns,
@@ -291,6 +291,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 			const retired: Retired[] = [];
 			const signedOut: string[] = [];
 			const archivedUnder = new Set<string>();
+			const cut = new Set<string>();
 			const result = await self.tx(async (tx) => {
 				if (checked !== undefined) checks.put(tx, checked);
 				const retiring: Retiring = {
@@ -313,13 +314,19 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 				// What runs after the commit, started with it: the removed things' delete hooks, the removals of cut
 				// workspaces, the tellings of cleared ones, the removed persons' sign-outs.
 				for (const row of retired) lifecycle.retireIn(tx, row);
-				for (const cut of changes.cut) removal.removeIn(tx, cut);
+				for (const line of changes.cut) {
+					removal.removeIn(tx, line);
+					cut.add(line.workspace);
+				}
 				for (const workspace of changes.cleared) removal.goneIn(tx, workspace);
 				if (signedOut.length > 0) signOuts.endIn(tx, signedOut);
 				return result;
 			}, ctx);
 			// The archived lists the write changed, which no cache tells: asked now, after its commit.
 			if (archivedUnder.size > 0) world?.archivedChanged(archivedUnder);
+			// A removal's cut ends the `made` of the workspaces it took off their live path: told before it answers.
+			if (cut.size > 0 && live !== undefined)
+				await pendingRun.cut((workspace) => tree.isUnder(workspace, cut), live);
 			// The `made` still pending for what the write removed: aborted, once for all of them.
 			if (retired.length > 0 && live !== undefined) {
 				pendingRun.removed(new Set(retired.map((row) => row.thing)), live);
@@ -355,10 +362,11 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 		});
 		const pendingRun = new PendingMakesRun(self, {
 			// A workspace's make stands once its line is there; a thing's once its row is.
+			live: (workspace) => tree.isLive(workspace),
 			exists: async (tx, thing) =>
 				(await tx.get(t.things, { thing })) !== undefined ||
 				(await tx.get(t.workspaces, { workspace: thing })) !== undefined,
-			madeNow: (make) => madeOf(kinds.value, hooks.value, make),
+			madeNow: (make) => madeOf(kinds.value, workspaceKinds.value, hooks.value, make),
 			changed: (make, ctx) => untilRegistrationChange(hooks, make.kind, ctx),
 			retireIn: (tx, row) => lifecycle.retireIn(tx, row),
 			// Under the store's own context: a cancelled make's request still leaves its cleanup due.
@@ -608,22 +616,30 @@ async function archivedOf(
 }
 
 /**
- * Whether the `made` hook of what a pending make makes can run now (target §4): `absent` while no plugin registers its
- * kind (its hooks); `unfit` while the code registered can't read the stored input (its `input` refuses it: an upgrade
- * that changed it), so a pending make waits for code that can instead of handing it a value its types don't describe.
- * Only thing kinds have `made` (a workspace kind's make starts none, target §8).
+ * Whether the `made` hook of what a pending make makes can run now (target §4, §8): `absent` while no plugin registers
+ * its kind (its hooks); for a thing, `unfit` while the code registered can't read the stored input (its `input` refuses
+ * it: an upgrade that changed it), so a pending make waits for code that can instead of handing it a value its types
+ * don't describe. A workspace's make stores no input: its kind registered is all it waits for.
  */
 function madeOf(
 	kinds: ReadonlyMap<string, TableItem<KindInfo>>,
+	workspaceKinds: ReadonlyMap<string, TableItem<WorkspaceKindInfo>>,
 	hooks: ReadonlyMap<string, TableItem<KindHook>>,
-	make: { readonly kind: string; readonly input: unknown },
+	make: { readonly kind: string; readonly made: MadeAs },
 ): MadeNow {
 	const own = hooks.get(make.kind)?.value;
-	const schema = kinds.get(make.kind)?.value.input;
-	if (own === undefined || schema === undefined) return ABSENT;
-	const reason = checkValue(schema, make.input);
-	if (reason !== undefined) return { kind: "unfit", reason };
-	return { kind: "ready", made: own.made };
+	if (own === undefined) return ABSENT;
+	switch (make.made.of) {
+		case "workspace":
+			return workspaceKinds.has(make.kind) ? { kind: "ready", made: own.made } : ABSENT;
+		case "thing": {
+			const schema = kinds.get(make.kind)?.value.input;
+			if (schema === undefined) return ABSENT;
+			const reason = checkValue(schema, make.made.input);
+			if (reason !== undefined) return { kind: "unfit", reason };
+			return { kind: "ready", made: own.made };
+		}
+	}
 }
 
 /** No `made` hook registered for a pending make (see `madeOf`). */

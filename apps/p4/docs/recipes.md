@@ -307,7 +307,8 @@ makes the thing and prepares its contents (a throw makes nothing), `deleted` aft
 - `input` never holds a secret: a credential comes as a one-time attempt handle.
 - A kind whose input needs a form gives `thingPage` a `Make` part; without one a required input can't be made on the
   page.
-- `made` (after the commit, a thing kind's only) is retried until it succeeds: whatever it writes must be idempotent.
+- `made` (after the commit; a workspace kind's too, with no input) is retried until it succeeds: whatever it writes
+  must be idempotent.
 
 ```ts
 // tally/test/server.test.ts
@@ -435,7 +436,8 @@ describe("the message of the day", () => {
 });
 ```
 
-See: target [§3](target-api.md#3-things-definething), [§8](target-api.md#fixed-things) (its last paragraph).
+See: target [§3](target-api.md#3-things-definething), [§8](target-api.md#things-a-workspace-is-made-with) (its last
+paragraph).
 
 ### I want to tell holders something happened: events
 
@@ -665,14 +667,15 @@ export const Team = defineWorkspace("team.team", {
   });
 ```
 
-- `making` answers what is written in the make's commit: `showsThings`, `showsPeople`, `view`, `without`, its fixed
-  things (`fixed`) and `requires`, rechecked in the commit. It resolves its input inside itself and answers none; a
-  workspace kind has no `made`.
+- `making` answers what is written in the make's commit: `showsThings`, `showsPeople`, `view`, `without`, the things
+  it is made with (`things`, each `fixed` or a starter thing) and `requires`, rechecked in the commit. It resolves its
+  input inside itself and answers none; work after the commit is its `made`, retried until it succeeds.
 - `leaf: true` holds no workspaces (a session); `madeIn` lists the parent workspace kinds by name.
 - Its `views` ids are registered exactly by its `workspacePage`, in that order; the first is its own view.
 - Manage people and Manage ticks are never in `defaultTicks.agents`; the maker gets every workspace tick that fits.
-- Custom state goes into a fixed thing inside it (`making`'s `fixed`: made in the workspace's own commit, never
-  removed, moved or linked elsewhere; target §8, "Fixed things"), not onto the workspace.
+- Custom state goes into a fixed thing inside it (`making`'s `things` with `fixed: true`: made in the workspace's own
+  commit, never removed, moved or linked elsewhere; target §8, "Things a workspace is made with"), not onto the
+  workspace.
 
 ```ts
 // team/test/server.test.ts
