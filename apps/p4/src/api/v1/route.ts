@@ -2,10 +2,14 @@
 // `/w/<workspace>[/t/<thing> | /p/<person> | /g/<group>][/settings]` and `?view=`; everything after it is the piece of
 // the view shown there. A view never writes the address: its host hands it a `ViewRoute` over its piece and receives
 // each change (`OnPiece`), and the view declares its piece's shape (`RouteShape`). Here: the address as a `Route`, the
-// one formatter (`targetPath`, `homePath`), the history steps hosts make (`navigate`, `redirect`) and the screen's id
-// (`useScreenId`: the history entry's key). Browser only, but `routeOf` and the formatters are pure.
+// one formatter (`targetPath`, `homePath`), the history steps hosts make (`navigate`, `redirect`, through the page's
+// history owner, `page-history.ts`), the page's start of its history (`startPageHistory`: one owner per page) and the
+// screen's id (`useScreenId`: the history entry's key). Browser only, but `routeOf` and the formatters are pure.
 
 import { useMemo, useSyncExternalStore } from "react";
+import { VIEW_ID_PATTERN } from "./index.ts";
+import { type HistoryWindow, historyOf } from "./page-history.ts";
+import { sheetsOf } from "./sheet.ts";
 
 /**
  * What is displayed (decision 70): a workspace, or a thing, a person or a group as seen from a workspace (a thing's
@@ -24,11 +28,12 @@ export type Target =
 export type Face = { readonly kind: "view"; readonly view: string | undefined } | { readonly kind: "settings" };
 
 /**
- * Where the page is: home (`/` and the home view's piece), the person's own page (`/me`), a target in a face with its
- * view's piece, or a path that is none of these.
+ * Where the page is: home (`/`, the home view `?view=` names, `undefined` while it names none: the view order resolves
+ * it, and the home view's piece), the person's own page (`/me`), a target in a face with its view's piece, or a path
+ * that is none of these.
  */
 export type Route =
-	| { readonly kind: "home"; readonly piece: readonly string[] }
+	| { readonly kind: "home"; readonly view: string | undefined; readonly piece: readonly string[] }
 	| { readonly kind: "me" }
 	| { readonly kind: "target"; readonly target: Target; readonly face: Face; readonly piece: readonly string[] }
 	| { readonly kind: "unknown" };
@@ -58,8 +63,8 @@ export type RouteShape<R> = {
 /** How a hosted part records a change of its piece: a history entry (`push`), or in place (`replace`). */
 export type OnPiece = (piece: readonly string[], how: "push" | "replace") => void;
 
-/** A view id's characters (it appears in `?view=` and in a Super Admin tab's `~v.<view>`). */
-export const VIEW_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** A view id's characters (it appears in `?view=` and in a Super Admin tab's `~v.<view>`): `/v1`'s `VIEW_ID_PATTERN`. */
+export const VIEW_ID = new RegExp(VIEW_ID_PATTERN);
 
 /** The first segments after `/w/<workspace>` the base reads; a view's piece never starts with one. */
 export const RESERVED_SEGMENTS: ReadonlySet<string> = new Set(["t", "p", "g", "settings"]);
@@ -76,15 +81,14 @@ export function routeOf(at: string): Route {
 	const segments = segmentsOf(url.pathname);
 	if (segments === undefined) return UNKNOWN;
 	const [first, workspace, ...after] = segments;
-	if (first === undefined) return { kind: "home", piece: [] };
+	const view = url.searchParams.get("view") ?? undefined;
 	if (first === "me") return segments.length === 1 ? ME : UNKNOWN;
-	if (first !== "w") return { kind: "home", piece: segments };
+	if (first !== "w") return { kind: "home", view, piece: segments };
 	if (workspace === undefined) return UNKNOWN;
 	const [inner, id] = after;
 	const named = id !== undefined && (inner === "t" || inner === "p" || inner === "g");
 	const target = named ? innerTarget(workspace, inner, id) : { kind: "workspace" as const, workspace };
 	const tail = named ? after.slice(2) : after;
-	const view = url.searchParams.get("view") ?? undefined;
 	if (tail[0] === "settings") return { kind: "target", target, face: SETTINGS, piece: tail.slice(1) };
 	return { kind: "target", target, face: { kind: "view", view }, piece: tail };
 }
@@ -93,19 +97,20 @@ export function routeOf(at: string): Route {
 export function targetPath(target: Target, face: Face = NO_VIEW, piece: readonly string[] = []): string {
 	const segments = ["w", target.workspace, ...targetSegments(target)];
 	if (face.kind === "settings") segments.push("settings");
-	const path = pathOf([...segments, ...piece]);
-	return face.kind === "view" && face.view !== undefined ? `${path}?view=${encodeURIComponent(face.view)}` : path;
+	return withView(pathOf([...segments, ...piece]), face.kind === "view" ? face.view : undefined);
 }
 
-/** The address of home with the home view's `piece`. */
-export function homePath(piece: readonly string[]): string {
-	return pathOf(piece);
+/** The address of home in home view `view` (none: the view order resolves it) with that view's `piece`. */
+export function homePath(piece: readonly string[], view?: string): string {
+	return withView(pathOf(piece), view);
 }
 
-/** Goes to `path` without reloading the page: a new history entry, with a key of its own (`useScreenId`). */
+/**
+ * Goes to `path` without reloading the page: a new history entry, with a key of its own (`useScreenId`). With sheets
+ * open, the new page takes the entry of their stack, which closes (`sheet.ts`).
+ */
 export function navigate(path: string): void {
-	history.pushState(newEntry(), "", path);
-	dispatchEvent(new Event(NAVIGATED));
+	historyOf(window).push(path, () => ({ [ENTRY]: crypto.randomUUID() }));
 }
 
 /**
@@ -115,18 +120,27 @@ export function navigate(path: string): void {
  * same screen (`useScreenId`), its lists kept, and a sheet open on it stays its sheet.
  */
 export function redirect(path: string): void {
-	history.replaceState({ ...entryState(), [ENTRY]: currentEntry() || crypto.randomUUID() }, "", path);
-	dispatchEvent(new Event(NAVIGATED));
+	historyOf(window).replace(path, keyed);
 }
 
 /**
- * Gives the entry the document loaded on a key of its own (`useScreenId`) where it has none, in place (no history
- * step), keeping what its state holds: a reload or Back to it keeps the key, and two documents (two browser tabs, a
- * link opened cold) are two screens. The page's entry calls it once, before it renders.
+ * Starts the page's history, once, from the page's entry before it renders (base-internal: no plugin calls it). Through
+ * `/v1/web`, so the page has one history owner and one sheets' coordinator, the plugins' (in a release the entry is
+ * built from source beside the compiled API: a path import would be a second copy). The coordinator starts first, so a
+ * page loaded on a stack of sheets' entry asks its way back to the entry under it; then the entry the document loaded
+ * on, or the one the way back reaches, gets a key of its own (`useScreenId`) where it has none, in place, keeping what
+ * its state holds: a reload or Back to it keeps the key, and two documents (two browser tabs, a link opened cold) are
+ * two screens. The keying waits behind the way back and reads that entry when it is made, so an entry with its key
+ * gets no write.
  */
-export function keyEntry(): void {
-	if (currentEntry() !== "") return;
-	history.replaceState({ ...entryState(), [ENTRY]: crypto.randomUUID() }, "");
+export function startPageHistory(): void {
+	startHistoryOf(window);
+}
+
+/** `startPageHistory`'s work on `window` (its tests give it a recorded one). */
+export function startHistoryOf(window: HistoryWindow): void {
+	sheetsOf(window);
+	historyOf(window).replace(undefined, (state) => (keyOf(state) === "" ? keyed(state) : undefined));
 }
 
 /**
@@ -134,9 +148,9 @@ export function keyEntry(): void {
  * history entry's key. Back to an entry gives its lists the id they had there, so `useHeld` holds them again within
  * its linger with no fetch, and two entries of one address are two screens with their own ends. Components of one
  * screen asking for the same list with the same filters share it (one object, one window: a page more shows in both).
- * A sheet's entry keeps its screen's key (`useSheet`), so a sheet opening changes no list. Every entry has a key:
- * `navigate` gives a new one, `redirect` keeps the entry's, and the page's entry gives the one the document loaded on
- * its own (`keyEntry`), so two documents of one person are two screens.
+ * The open sheets' entry keeps its screen's key (`useSheet`), so a sheet opening changes no list. Every entry has a
+ * key: `navigate` gives a new one, `redirect` keeps the entry's, and the page's entry gives the one the document loaded
+ * on its own (`startPageHistory`), so two documents of one person are two screens.
  */
 export function useScreenId(): string {
 	return useSyncExternalStore(subscribe, currentEntry);
@@ -188,6 +202,11 @@ function targetSegments(target: Target): string[] {
 	}
 }
 
+/** `path` with `?view=` naming `view`, if any. */
+function withView(path: string, view: string | undefined): string {
+	return view === undefined ? path : `${path}?view=${encodeURIComponent(view)}`;
+}
+
 /** `segments` as a path, each encoded. */
 function pathOf(segments: readonly string[]): string {
 	return `/${segments.map(encodeURIComponent).join("/")}`;
@@ -196,35 +215,25 @@ function pathOf(segments: readonly string[]): string {
 /** The field of `history.state` holding the entry's key. */
 const ENTRY = "p4entry";
 
-/** The current entry's key, `""` when it has none (before `keyEntry`, or a state other page code wrote). */
+/** The current entry's key, `""` when it has none (before `startPageHistory`, or a state other page code wrote). */
 function currentEntry(): string {
-	// The history's state is any page code's: a trust boundary.
-	const state: unknown = history.state;
+	return keyOf(history.state);
+}
+
+/** The key in an entry's state `state`, `""` for none (the history's state is any page code's: a trust boundary). */
+function keyOf(state: unknown): string {
 	const key = typeof state === "object" && state !== null ? (state as Record<string, unknown>)[ENTRY] : undefined;
 	return typeof key === "string" ? key : "";
 }
 
-/** What the current entry's state holds (a sheet's marker among it), to keep beside its key on a replace. */
-function entryState(): object {
-	// The history's state is any page code's: a trust boundary.
-	const state: unknown = history.state;
-	return typeof state === "object" && state !== null ? state : {};
+/** Entry state `state` with its key kept, or a new one where it has none: what a replace writes. */
+function keyed(state: unknown): object {
+	const kept = typeof state === "object" && state !== null ? state : {};
+	return { ...kept, [ENTRY]: keyOf(state) || crypto.randomUUID() };
 }
 
-/** A new entry's state: its key. */
-function newEntry(): Record<string, string> {
-	return { [ENTRY]: crypto.randomUUID() };
-}
-
-/** The event `navigate` and `redirect` dispatch; `popstate` covers back and forward. */
-const NAVIGATED = "p4:navigate";
-
-/** Subscribes `changed` to the route's changes. */
+/** Subscribes `changed` to the route's changes: the page's current entry (a move, Back, Forward). */
 function subscribe(changed: () => void): () => void {
-	addEventListener("popstate", changed);
-	addEventListener(NAVIGATED, changed);
-	return () => {
-		removeEventListener("popstate", changed);
-		removeEventListener(NAVIGATED, changed);
-	};
+	navigation.addEventListener("currententrychange", changed);
+	return () => navigation.removeEventListener("currententrychange", changed);
 }

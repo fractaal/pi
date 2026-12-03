@@ -38,6 +38,7 @@ import {
 } from "@earendil-works/p4/v1/server";
 import { SignOuts } from "../things/contract.server.ts";
 import { SignIns } from "./contract.server.ts";
+import { signInOf } from "./contract.ts";
 
 /** How long a sign-in lives unused: 400 days. */
 const SIGN_IN_IDLE_MS = 400 * 24 * 60 * 60_000;
@@ -53,7 +54,8 @@ export const URL_TOKEN_PARAM = "p4-token";
 
 /**
  * One row per sign-in: its secret's hash, provider, label, kind and principal (with its `signIn`), when it was made and
- * last used, and the person it signs in, by which `rows.ofPerson` finds it in one order (created, then id).
+ * last used, and the person it signs in, by which `rows.ofPersonByLastUse` finds it (last used, latest first, then
+ * id).
  */
 export const SignInsTable = defineTable("sign-in.sign-ins", {
 	version: 1,
@@ -71,7 +73,7 @@ export const SignInsTable = defineTable("sign-in.sign-ins", {
 	},
 	key: ["id"],
 	indexes: {
-		by_person: ["person", "created", "id"],
+		by_person_last_used: ["person", "lastUsed", "id"],
 		by_identity: ["provider", "subject", "id"],
 		by_last_used: ["lastUsed", "id"],
 	},
@@ -164,9 +166,9 @@ export function serveSignIns(host: FacetHost<P4Principal>): void {
 				const gone: string[] = [];
 				const theirs = query(SignInsTable)
 					.where((r) => inArray(r.person, persons))
-					.orderBy((r) => r.person, "asc")
-					.orderBy((r) => r.created, "asc")
-					.orderBy((r) => r.id, "asc");
+					.orderBy((r) => r.person, "desc")
+					.orderBy((r) => r.lastUsed, "desc")
+					.orderBy((r) => r.id, "desc");
 				for await (const { id } of tx.rows(table, theirs)) gone.push(id);
 				tx.deleteWhere(table, (r) => inArray(r.person, persons));
 				return gone;
@@ -217,12 +219,13 @@ export function serveSignIns(host: FacetHost<P4Principal>): void {
 				// Never the hash; `person` is the principal's.
 				{ map: ({ hash: _hash, person: _person, ...shown }) => shown },
 				{
-					// Index `by_person`: one person's, by the time they were made, then by id.
-					ofPerson: ({ person }: { person: string }) =>
+					// Index `by_person_last_used`, walked backwards: one person's, the latest used first, then by id
+					// (descending, so one walk serves both). `lastUsed` is written at most once a minute.
+					ofPersonByLastUse: ({ person }: { person: string }) =>
 						query(SignInsTable)
 							.where((r) => eq(r.person, person))
-							.orderBy((r) => r.created, "asc")
-							.orderBy((r) => r.id, "asc"),
+							.orderBy((r) => r.lastUsed, "desc")
+							.orderBy((r) => r.id, "desc"),
 					// Index `by_identity`: one identity's.
 					ofIdentity: ({ provider, subject }: { provider: string; subject: string }) =>
 						query(SignInsTable)
@@ -328,12 +331,6 @@ function useOf(token: string, id: string, row: SignInRow | undefined, now: numbe
 /** The id of the sign-in a token names (`signInOf`), none without a token. */
 function idOf(token: string | undefined): string | undefined {
 	return token === undefined ? undefined : signInOf(token);
-}
-
-/** The id of the sign-in a token `<id>.<secret>` names, or `undefined` for a text that is no token. */
-function signInOf(token: string): string | undefined {
-	const dot = token.indexOf(".");
-	return dot > 0 ? token.slice(0, dot) : undefined;
 }
 
 /** The token `request` carries: its bearer token, else its link's token subprotocol (no cookie). */

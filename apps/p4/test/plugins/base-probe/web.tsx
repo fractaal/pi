@@ -1,11 +1,13 @@
 // The base probe's page: the page's one slot filled with what the base's page pieces' browser tests drive, chosen by
 // the address's `?probe=`: `component` (a component token rendered as written, one with no implementation rendering
 // nothing), `sheets` (two components opening sheets with one id, in `SheetFrame`; a sheet's address replaced in place
-// while it is open), `host` (`useViewHost` with the page host's default and with a provider), `held` (two components
-// holding one `Counter` through `useHeld`, unmounted and mounted again), `hosts` (one reader moved from one Chord host
-// to another: each render's host and value kept in `window.heldReads`), `refused` (two readers of one hold the host
-// refuses, its params outside the schema; hidden and one shown again), `open` (`useOpenWorkspace` leaving for workspace
-// `w2`'s own address). Test code: plain elements where Elanor's would add nothing to what is tested.
+// while it is open; two replaces or pushes in a row; the owners unmounted), `host` (`useViewHost` with the page host's
+// default and with a provider), `held` (two components holding one `Counter` through `useHeld`, unmounted and mounted
+// again), `hosts` (one reader moved from one Chord host to another: each render's host and value kept in
+// `window.heldReads`), `refused` (two readers of one hold the host refuses, its params outside the schema; hidden and
+// one shown again), `open` (`useOpenWorkspace` leaving for workspace `w2`'s own address), `viewport` (a reader of
+// `useNarrowViewport`, rendering again on a click, and unmounted). Test code: plain elements where Elanor's would add
+// nothing to what is tested.
 
 import {
 	BACKGROUND_CONTEXT,
@@ -29,6 +31,7 @@ import {
 	SheetFrame,
 	useHeld,
 	useHeldOutcome,
+	useNarrowViewport,
 	useOpenWorkspace,
 	useRefState,
 	useRoute,
@@ -65,6 +68,7 @@ function BaseProbe() {
 			{probe === "hosts" && <HostsProbe />}
 			{probe === "refused" && <RefusedProbe />}
 			{probe === "open" && <OpenProbe />}
+			{probe === "viewport" && <ViewportProbe />}
 		</main>
 	);
 }
@@ -79,12 +83,45 @@ function ComponentProbe() {
 	);
 }
 
-/** Two components opening sheets with one id; the second opens a second sheet over its first. */
+/**
+ * Two components opening sheets with one id; the second opens a second sheet over its first. Outside them: two
+ * replaces in a row, two pushes in a row, and the owners unmounted (`data-unmount`).
+ */
 function SheetsProbe() {
+	const [mounted, setMounted] = useState(true);
 	return (
 		<>
-			<SheetOwner name="a" />
-			<SheetOwner name="b" />
+			{mounted ? (
+				<>
+					<SheetOwner name="a" />
+					<SheetOwner name="b" />
+				</>
+			) : (
+				<p data-unmounted />
+			)}
+			<button
+				type="button"
+				data-replace-twice
+				onClick={() => {
+					redirect("/w/pi?probe=sheets&v=1");
+					redirect("/w/pi?probe=sheets&v=2");
+				}}
+			>
+				replace twice
+			</button>
+			<button
+				type="button"
+				data-push-twice
+				onClick={() => {
+					navigate("/first");
+					navigate("/w/pi?probe=sheets&newest=1");
+				}}
+			>
+				push twice
+			</button>
+			<button type="button" data-unmount onClick={() => setMounted(false)}>
+				unmount
+			</button>
 		</>
 	);
 }
@@ -106,7 +143,7 @@ function SheetOwner({ name }: { readonly name: string }) {
 						<button type="button" data-open-over onClick={() => sheet.open("over")}>
 							over
 						</button>
-						<button type="button" data-finish onClick={() => sheet.finish(() => navigate("/w/done"))}>
+						<button type="button" data-finish onClick={() => navigate("/w/done")}>
 							finish
 						</button>
 					</div>
@@ -142,6 +179,38 @@ function OpenProbe() {
 	return (
 		<button type="button" data-open-workspace onClick={() => open("w2")}>
 			w2
+		</button>
+	);
+}
+
+/**
+ * `useNarrowViewport`'s reader, mounted until `[data-viewport-unmount]` is clicked: its form (`data-viewport`) and a
+ * count it renders again for at each click on it, nothing to do with the viewport.
+ */
+function ViewportProbe() {
+	const [shown, setShown] = useState(true);
+	return (
+		<>
+			<button type="button" data-viewport-unmount onClick={() => setShown(false)}>
+				unmount
+			</button>
+			{shown ? <ViewportReader /> : null}
+		</>
+	);
+}
+
+/** Its form and a count of its renders by click. */
+function ViewportReader() {
+	const narrow = useNarrowViewport();
+	const [count, setCount] = useState(0);
+	return (
+		<button
+			type="button"
+			data-viewport={narrow ? "phone" : "wide"}
+			data-count={count}
+			onClick={() => setCount(count + 1)}
+		>
+			{count}
 		</button>
 	);
 }

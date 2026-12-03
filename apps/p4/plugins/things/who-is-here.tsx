@@ -13,6 +13,7 @@ import {
 	SheetFrame,
 	useAction,
 	useMessages,
+	useNarrowViewport,
 	useWatch,
 	useWorkspace,
 	useWorkspacePeople,
@@ -23,23 +24,24 @@ import { useDialog } from "./dialog.ts";
 import { FoldedRows } from "./folded-rows.tsx";
 import { page } from "./page-messages.ts";
 import styles from "./page-parts.module.css";
+import { usePartyLabel } from "./party-label.ts";
 import { PartyPicker } from "./party-picker.tsx";
-import { useNarrow } from "./use-narrow.ts";
 
 /** Who is here in `workspace`. */
 export function WhoIsHere({ workspace }: { readonly workspace: string }) {
 	const { t } = useMessages(page);
-	const [narrow, box] = useNarrow();
+	const narrow = useNarrowViewport();
 	const held = useWorkspace(workspace);
 	const ws = held.kind === "ready" ? held.ref : undefined;
 	const info = useWatch(ws?.info);
 	const manage = ws && withTicks(ws, "managePeople");
 	const people = useWorkspacePeople(workspace);
+	const label = usePartyLabel();
 	const action = useAction();
 	const [dialog, setDialog] = useState<"add" | "group" | "invite" | undefined>(undefined);
 	const row = (party: PartyRow) => (
 		<li className={styles.row} data-narrow={narrow ? "" : undefined} data-things-party={party.key} key={party.key}>
-			<span className={styles.name}>{party.label}</span>
+			<span className={styles.name}>{label(party.party, party.label)}</span>
 			{party.from.kind === "here" ? null : <FromLabel origin={party.from} />}
 			{manage === undefined ? null : party.from.kind === "here" ? (
 				// A session's own agent stays in its session.
@@ -72,7 +74,6 @@ export function WhoIsHere({ workspace }: { readonly workspace: string }) {
 			// Set once the workspace's reference is in: what the people controls are offered from.
 			data-things-held={info === undefined ? undefined : ""}
 			data-things-who-is-here={workspace}
-			ref={box}
 		>
 			{manage === undefined ? null : (
 				<div className={styles.head}>
@@ -156,7 +157,7 @@ function AddPerson({
 							sheet.close();
 						})
 					}
-					purpose="party"
+					purpose="people"
 					workspace={workspace}
 				/>
 				<ActionError text={action.error} />

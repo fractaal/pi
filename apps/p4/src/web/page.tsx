@@ -24,13 +24,19 @@ import * as Elanor from "@earendil-works/elanor-react";
 import * as v1 from "@earendil-works/p4/v1";
 import { type ConnectionState, contribute, defineFacet, keyedEntries, type P4Principal } from "@earendil-works/p4/v1";
 import * as v1web from "@earendil-works/p4/v1/web";
-import { Components, HostProvider, PageConnection, PageRoot, useRegistry } from "@earendil-works/p4/v1/web";
+import {
+	Components,
+	HostProvider,
+	PageConnection,
+	PageRoot,
+	startPageHistory,
+	useRegistry,
+} from "@earendil-works/p4/v1/web";
 import * as Marked from "marked";
 import * as React from "react";
 import * as jsx from "react/jsx-runtime";
 import * as ReactDom from "react-dom";
 import { createRoot } from "react-dom/client";
-import { keyEntry } from "../api/v1/route.ts";
 import {
 	type KINDS,
 	LINK_PROTOCOL,
@@ -40,6 +46,7 @@ import {
 	TOKEN_PROTOCOL,
 } from "../app.ts";
 import { SignedOut } from "./signed-out.tsx";
+import { TooOld } from "./too-old.tsx";
 
 /** The connection's state, kept from the first report on: the page facet's object may go live after it. */
 let connection: ConnectionState = "connecting";
@@ -108,17 +115,23 @@ function Root() {
 	return Page === undefined ? null : <Page />;
 }
 
-// The entry the document loaded on gets its key before anything reads it (each document its own screens).
-keyEntry();
-
 const token = localStorage.getItem(SIGN_IN_STORAGE);
-// This document's sign-in for its life (an earlier document of the tab may have left another).
-if (token === null) {
-	sessionStorage.removeItem(PAGE_SIGN_IN_STORAGE);
-	signOut();
+// The page's history moves through the Navigation API (`page-history.ts`), which every browser p4 serves has (Chrome
+// 102, Safari 26.2, Firefox 147): a feature check, since an older one has none.
+if (!("navigation" in window)) {
+	root.render(<TooOld />);
 } else {
-	sessionStorage.setItem(PAGE_SIGN_IN_STORAGE, token);
-	start(token);
+	// The page's history before anything reads it: one owner and its sheets, the entry keyed (each document its own
+	// screens), through `/v1/web`, the plugins' copy of the base's modules.
+	startPageHistory();
+	// This document's sign-in for its life (an earlier document of the tab may have left another).
+	if (token === null) {
+		sessionStorage.removeItem(PAGE_SIGN_IN_STORAGE);
+		signOut();
+	} else {
+		sessionStorage.setItem(PAGE_SIGN_IN_STORAGE, token);
+		start(token);
+	}
 }
 
 /** Starts the page signed in with `token`: what its link and its Sign out use, whatever storage keeps later. */

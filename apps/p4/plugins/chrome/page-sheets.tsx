@@ -1,17 +1,22 @@
 // The phone's sheets (target §21 "The chrome", phone): the places sheet (where the page is, and the switcher: Home and
 // the person's topmost workspaces; from the corner button also the View menu's choices and the account's entries) and
-// the View sheet ("This tab", what the top view put into `TopBarSlot`; "This workspace", the View menu's choices).
-// Each opens through `useSheet`, so Back closes it first; a pick pops the sheet's entry, then navigates (`finish`).
-// Lists are Elanor's side navigation, each entry a link to its address.
+// the View sheet ("This tab", what the top view put into `TopBarSlot`; "This workspace", the View menu's choices, at
+// home "Home" with the home views and an owner's "Use as home for everyone") and the account sheet (the phone's account
+// button: the person's own page and Sign out). Each opens through `useSheet`, so Back closes it first; a pick
+// navigates, the new page taking the sheet's entry. Lists are Elanor's side navigation, each entry a link to its
+// address.
 
-import { Button, SideNavigation } from "@earendil-works/elanor-react";
+import { Button, Separator, SideNavigation } from "@earendil-works/elanor-react";
 import {
+	type Action,
 	homePath,
+	LogoutIcon,
 	navigate,
 	type Sheet,
 	SheetFrame,
 	targetPath,
 	useAction,
+	useMe,
 	useMessages,
 	useRoots,
 } from "@earendil-works/p4/v1/web";
@@ -39,10 +44,9 @@ export function PlacesSheet(props: {
 	const { sheet, crumbs, menu } = props;
 	const roots = useRoots({ screen: PAGE_SCREEN });
 	const action = useAction();
-	const go = (path: string) => sheet.finish(() => navigate(path));
 	return (
 		<SheetFrame onClose={() => sheet.close()} title={props.title}>
-			<SideNavigation.Root data-places-sheet="">
+			<SideNavigation.Root className={styles.list} data-places-sheet="">
 				{crumbs === undefined ? null : (
 					<SideNavigation.Group>
 						<SideNavigation.GroupLabel>{t("breadcrumb")}</SideNavigation.GroupLabel>
@@ -52,18 +56,18 @@ export function PlacesSheet(props: {
 									data={{ "data-crumb": row.workspace }}
 									key={row.workspace}
 									path={targetPath({ kind: "workspace", workspace: row.workspace })}
-									onPick={go}
 								>
 									{row.name}
 								</Entry>
 							))}
 						</SideNavigation.List>
+						<Separator />
 					</SideNavigation.Group>
 				)}
 				<SideNavigation.Group>
 					<SideNavigation.GroupLabel>{t("workspaces")}</SideNavigation.GroupLabel>
 					<SideNavigation.List>
-						<Entry data={{ "data-switcher-home": "" }} path={homePath([])} onPick={go}>
+						<Entry data={{ "data-switcher-home": "" }} path={homePath([])}>
 							{t("home")}
 						</Entry>
 						{roots.kind === "ready"
@@ -72,7 +76,6 @@ export function PlacesSheet(props: {
 										data={{ "data-switcher-root": row.workspace }}
 										key={row.workspace}
 										path={targetPath({ kind: "workspace", workspace: row.workspace })}
-										onPick={go}
 									>
 										{row.name}
 									</Entry>
@@ -90,29 +93,64 @@ export function PlacesSheet(props: {
 						</Button>
 					) : null}
 				</SideNavigation.Group>
-				{menu === undefined ? null : <Choices menu={menu} sheet={sheet} />}
+				{menu === undefined ? null : (
+					<>
+						<Separator />
+						<Choices menu={menu} />
+					</>
+				)}
 				{props.account === true ? (
-					<SideNavigation.Group>
-						<SideNavigation.GroupLabel>{t("account")}</SideNavigation.GroupLabel>
-						<SideNavigation.List>
-							<Entry data={{ "data-account-me": "" }} path="/me" onPick={go}>
-								{t("me")}
-							</Entry>
-						</SideNavigation.List>
-						<Button
-							data-account-sign-out=""
-							density="compact"
-							disabled={action.pending}
-							hierarchy="tertiary"
-							onClick={() => action.run(signingOut)}
-						>
-							{t("signOut")}
-						</Button>
-					</SideNavigation.Group>
+					<>
+						<Separator />
+						<AccountGroup action={action} />
+					</>
 				) : null}
 				<ErrorLine text={action.error} />
 			</SideNavigation.Root>
 		</SheetFrame>
+	);
+}
+
+/**
+ * The account sheet (the phone's account button): who is signed in, their own page and Sign out, its failure under it
+ * (the page stays signed in, Sign out offered again).
+ */
+export function AccountSheet({ sheet }: { readonly sheet: Sheet }) {
+	const { t } = useMessages(messages);
+	const me = useMe();
+	const action = useAction();
+	return (
+		<SheetFrame onClose={() => sheet.close()} title={me?.kind === "person" ? me.name : t("account")}>
+			<SideNavigation.Root className={styles.list} data-account-sheet="">
+				<AccountGroup action={action} />
+				<ErrorLine text={action.error} />
+			</SideNavigation.Root>
+		</SheetFrame>
+	);
+}
+
+/** The account's entries in a sheet: the person's own page, and Sign out through `action`. */
+function AccountGroup({ action }: { readonly action: Action }) {
+	const { t } = useMessages(messages);
+	return (
+		<SideNavigation.Group>
+			<SideNavigation.GroupLabel>{t("account")}</SideNavigation.GroupLabel>
+			<SideNavigation.List>
+				<Entry data={{ "data-account-me": "" }} path="/me">
+					{t("me")}
+				</Entry>
+			</SideNavigation.List>
+			<Button
+				className={styles.action}
+				data-account-sign-out=""
+				disabled={action.pending}
+				hierarchy="tertiary"
+				iconStart={<LogoutIcon />}
+				onClick={() => action.run(signingOut)}
+			>
+				{t("signOut")}
+			</Button>
+		</SideNavigation.Group>
 	);
 }
 
@@ -132,7 +170,7 @@ export function ViewSheet(props: {
 		<SheetFrame onClose={() => sheet.close()} title={t("view")}>
 			<div className={styles.sections} data-view-sheet="">
 				{props.slot ? (
-					<SideNavigation.Root data-view-sheet-tab="">
+					<SideNavigation.Root className={styles.list} data-view-sheet-tab="">
 						<SideNavigation.Group>
 							<SideNavigation.GroupLabel>{t("thisTab")}</SideNavigation.GroupLabel>
 							<div ref={props.onSlot} />
@@ -140,8 +178,8 @@ export function ViewSheet(props: {
 					</SideNavigation.Root>
 				) : null}
 				{menu === undefined ? null : (
-					<SideNavigation.Root data-view-sheet-workspace="">
-						<Choices menu={menu} sheet={sheet} />
+					<SideNavigation.Root className={styles.list} data-view-sheet-workspace="">
+						<Choices menu={menu} />
 					</SideNavigation.Root>
 				)}
 			</div>
@@ -149,13 +187,18 @@ export function ViewSheet(props: {
 	);
 }
 
-/** "This workspace": the View menu's choices as links, the shown one active; a pick pops the sheet, then navigates. */
-function Choices({ menu, sheet }: { readonly menu: ViewMenuChoices; readonly sheet: Sheet }) {
+/**
+ * "This workspace" ("Home" at home): the View menu's choices as links, the shown one active; a pick navigates, leaving
+ * the sheet. At home an owner's "Use as home for everyone" follows.
+ */
+function Choices({ menu }: { readonly menu: ViewMenuChoices }) {
 	const { t } = useMessages(messages);
 	const title = useChoiceTitle();
 	return (
 		<SideNavigation.Group>
-			<SideNavigation.GroupLabel>{t("thisWorkspace")}</SideNavigation.GroupLabel>
+			<SideNavigation.GroupLabel>
+				{menu.owner.kind === "home" ? t("home") : t("thisWorkspace")}
+			</SideNavigation.GroupLabel>
 			<SideNavigation.List>
 				{menu.choices.map((choice) => (
 					<SideNavigation.Item key={choiceKey(choice)}>
@@ -165,7 +208,7 @@ function Choices({ menu, sheet }: { readonly menu: ViewMenuChoices; readonly she
 							href={choicePath(menu.owner, choice)}
 							onClick={(event) => {
 								event.preventDefault();
-								sheet.finish(() => choose(menu.owner, choice));
+								choose(menu.owner, choice);
 							}}
 						>
 							{title(choice)}
@@ -173,14 +216,34 @@ function Choices({ menu, sheet }: { readonly menu: ViewMenuChoices; readonly she
 					</SideNavigation.Item>
 				))}
 			</SideNavigation.List>
+			{menu.setHome === undefined ? null : <SetHomeButton setHome={menu.setHome} />}
 		</SideNavigation.Group>
 	);
 }
 
-/** One entry of a sheet's list: a link to `path`, which a pick follows through `onPick` (the sheet popped first). */
+/** "Use as home for everyone" in a sheet: the sheet stays open, its failure under it; once it succeeded it goes. */
+function SetHomeButton({ setHome }: { readonly setHome: NonNullable<ViewMenuChoices["setHome"]> }) {
+	const { t } = useMessages(messages);
+	const action = useAction();
+	return (
+		<>
+			<Button
+				className={styles.action}
+				data-view-set-home=""
+				disabled={action.pending}
+				hierarchy="tertiary"
+				onClick={() => action.run(setHome)}
+			>
+				{t("useAsHome")}
+			</Button>
+			<ErrorLine text={action.error} />
+		</>
+	);
+}
+
+/** One entry of a sheet's list: a link to `path`, which a pick follows (`navigate`: the sheet left first). */
 function Entry(props: {
 	readonly path: string;
-	readonly onPick: (path: string) => void;
 	readonly data: Readonly<Record<string, string>>;
 	readonly children: ReactNode;
 }) {
@@ -191,7 +254,7 @@ function Entry(props: {
 				href={props.path}
 				onClick={(event: MouseEvent) => {
 					event.preventDefault();
-					props.onPick(props.path);
+					navigate(props.path);
 				}}
 			>
 				{props.children}
