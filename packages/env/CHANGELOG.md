@@ -17,6 +17,10 @@
 - `Connection`'s `transport` option: a connection over any byte stream to a daemon (`Transport`, `TransportEvents`) instead of a command, such as a Radius client channel to a machine running `pi-env agent`.
 - `runDaemon`: runs a deployed daemon once over SSH with arguments and stdin (for one-shot commands such as `pi-env install`).
 
+### Changed
+
+- `pi-env agent` reaches Radius with the hybrid post-quantum key exchange X25519MLKEM768 (rustls with aws-lc-rs), so recorded traffic stays safe if X25519 or P-256 is broken; a gateway without it falls back to a classical key exchange.
+
 ## [1.6.0] - 2026-11-06
 
 ### Added
