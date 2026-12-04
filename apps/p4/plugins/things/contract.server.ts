@@ -43,7 +43,18 @@ import {
 } from "@earendil-works/p4/v1";
 import type { ArchivedSource } from "./archived-lists.ts";
 import type { Asker } from "./callers.ts";
-import { AGENTS, ATTENTION, Caller, CleanupSource, callerKeyOf, Item, ManagedBy, Party, Source } from "./contract.ts";
+import {
+	AGENTS,
+	ATTENTION,
+	Caller,
+	CleanupSource,
+	callerKeyOf,
+	Item,
+	ManagedBy,
+	Party,
+	Source,
+	VIEW_ID_PATTERN,
+} from "./contract.ts";
 import type { RegisteredHooks } from "./hooks.ts";
 import type { InterfaceIdentity } from "./interface.ts";
 import type { KindInfo } from "./kind.ts";
@@ -52,6 +63,7 @@ import type { ComputedSource, KeyedSource } from "./list-rows.ts";
 import type { ArchivedRow } from "./lists.ts";
 import { Makes } from "./makes.ts";
 import type { Mark } from "./marks.ts";
+import { MovedUses, MoveReport } from "./moves.ts";
 import { PersonGroup } from "./person.ts";
 import type { AgentsSource, PickCursor, Picked } from "./picker.ts";
 import type { PathAsker } from "./presence-paths.ts";
@@ -305,7 +317,6 @@ export const ThingsStore = local("things.store", {
 			one: obj({ workspace: str() }),
 			ofIds: obj({ workspaces: arr(str()) }),
 			children: obj({ parent: str() }),
-			under: obj({ pathPrefix: str() }),
 			ofKind: obj({ kind: str() }),
 		}),
 		links: queries(LinkRow, {
@@ -388,6 +399,21 @@ export const ThingsStore = local("things.store", {
 			obj({ parent: str(), thing: str(), archived: bool(), caller: opt(Caller) }),
 			obj({ archived: bool() }),
 		),
+		/**
+		 * Moves workspace `workspace`, a live one right below `parent`, with everything below it (archived lines included)
+		 * to right below `to`, in one commit (target §8, `TreeWrites.moveWorkspace`): its line's parent and every path
+		 * text at and below it rewritten; the uses of groups managed by a workspace it leaves (above it and not above `to`)
+		 * at and below it removed (put-ins, tick rows, invites). Checked at the commit: `to` live, holding workspaces, one
+		 * its kind's `madeIn` names, not it nor below it; with `caller` (`Workspace.moveWorkspace`'s, not the server) Link
+		 * in `parent` and in `to`. Answers how many group uses it removed.
+		 */
+		moveWorkspace: method(obj({ parent: str(), workspace: str(), to: str(), caller: opt(Caller) }), MovedUses),
+		/**
+		 * What moving `workspace` to right below `to` would take from it (`moves.ts`'s `MoveReport`), read at the store's
+		 * turn under the move's own check (refused exactly as the move would be), with every `ThingReferences`
+		 * contribution's counts; nothing written. A move to where it is already reports nothing.
+		 */
+		moveReport: method(obj({ parent: str(), workspace: str(), to: str(), caller: opt(Caller) }), MoveReport),
 		/** Whether each of `workspaces` is archived now (see `Things.archivedOf`). */
 		archivedOf: method(obj({ workspaces: arr(str()) }), arr(ArchivedOf)),
 		/** Whether a workspace of workspace kind `kind` exists, not removed (see `Things.hasWorkspaceOfKind`). */
@@ -412,14 +438,18 @@ export const ThingsStore = local("things.store", {
 		/**
 		 * Removes workspace `workspace` and everything below it: its line goes in one commit (the subtree gives nothing
 		 * from then on), the rest in background commits, one workspace each; each workspace's kinds are told
-		 * (`workspaceGone`). Pi stays.
+		 * (`workspaceGone`). Pi stays. With `parent` (`Workspace.removeWorkspace`'s), refused unless its line, live or
+		 * archived, still names `parent` at the write's turn (a move between the caller's look and the write); without,
+		 * server code removes it by id.
 		 */
-		removeWorkspace: method(obj({ workspace: str() })),
+		removeWorkspace: method(obj({ workspace: str(), parent: opt(str()) })),
 		/** Shows or hides a thing or party from above; `shown` left out removes the switch (the default decides). */
 		setSwitch: method(obj({ workspace: str(), item: Item, shown: opt(bool()) })),
 		setDefaults: method(obj({ workspace: str(), showsThings: opt(bool()), showsPeople: opt(bool()) })),
 		/** Sets the install's default app (`DefaultApp.setApp`: an owner's, the id's characters checked there). */
 		setDefaultApp: method(obj({ app: str() })),
+		/** Sets the install's default app to `app` only while none is set (see `Things.offerDefaultApp`). */
+		offerDefaultApp: method(obj({ app: str() })),
 		/**
 		 * Writes `source`'s tick rows (a source rewrites only its own), all or none: a giving one only where the thing
 		 * is linked, a tick only to whom it is for; each at the kind's current version.
@@ -584,6 +614,12 @@ export const Things = local("things.things", {
 		 * first that stands: in practice one page and one read. Server code only.
 		 */
 		hasWorkspaceOfKind: method(obj({ kind: str() }), bool()),
+		/**
+		 * Makes `app` the install's default app (target §21, "Home") only while none is set, in one write: a plugin's
+		 * first start offering its app as home (the home plugin's `home.app`). An owner's choice is never replaced: a
+		 * default once set never goes back to none. Server code only.
+		 */
+		offerDefaultApp: method(obj({ app: str({ pattern: VIEW_ID_PATTERN }) })),
 		/**
 		 * Sets the facts of row `row` (a thing or a workspace) of kind `kind` (target §14, "Row facts, summaries and
 		 * marks"): when it was last active, what it asks of its viewers, its summary (checked against the kind's

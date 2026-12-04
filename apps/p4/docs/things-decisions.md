@@ -1,6 +1,6 @@
 # Things, workspaces and access: decisions
 
-The decisions behind the target API (`target-api.md`), items 1 to 216, newest last, with who decided and why. Later
+The decisions behind the target API (`target-api.md`), items 1 to 218, newest last, with who decided and why. Later
 items win over earlier ones; `target-api.md` states the result and wins where an old item differs. Items marked
 RECOMMENDED or "main session, reversible" were decided without Mario and stand unless he overturns them. References to
 review notes and scratch files of the time are kept as names only; those files are not in the repo.
@@ -69,8 +69,8 @@ not yet agreed; OPEN = undecided. Supersedes the overnight story ((scratch notes
     setting (Discord users are no persons). A "Create session for channel" button and an automatic switch.
 17. LEAN: new sessions shared or private by default is a setting of the session defaults thing; "New private session"
     = make it + hide people from above.
-18. OPEN: the owner flag against privacy; moving a workspace (79, [ERNDL-1343 p4: moving
-    workspaces](https://linear.app/earendil/issue/ERNDL-1343)); export of a thing linked in several workspaces.
+18. OPEN: the owner flag against privacy; export of a thing linked in several workspaces. (Moving a workspace: decided,
+    202.)
 
 ## Access and performance
 
@@ -997,7 +997,8 @@ problem and recommendation.
 ## The UI item: Super Admin, views, routes and the pane grid (Mario and the designer, 2026-11-29 and 30)
 
 175. Its family parts are superseded by 184 and 185, its one home view by 189, the lists' `archived` filter by 206 (the
-     archived fold its own list, `useArchived`). DECIDED (Mario, 2026-11-29 and 30, his
+     archived fold its own list, `useArchived`), "no launcher; Super Admin is home" by 217 (home is the home app's
+     launcher). DECIDED (Mario, 2026-11-29 and 30, his
      answers on the design; the designer's answers to the design's questions taken for him; the issues approved by three
      reviewers; the main session's on the archived lists):
      - **No launcher; Super Admin is home and Pi's view** (Mario: "don't think we need the launcher, just the super
@@ -1299,26 +1300,25 @@ problem and recommendation.
      - **Archived is a workspace property** (amending 152's tick list: the agent thing's Archive tick goes), set by
        `archiveWorkspace` on the parent behind Link (a workspace's own methods: `removeWorkspace`, `archiveWorkspace`,
        `renameWorkspace`, `setWorkspaceView`, the last two for a live workspace only; `linkThing`, `unlinkThing`,
-       `moveThing`, `renameThing` and `setView` take things only: a workspace is no thing, and moving a workspace is
-       still open, 79 and [ERNDL-1343 p4: moving workspaces](https://linear.app/earendil/issue/ERNDL-1343)). Amended
-       with ERNDL-1379 (Mario, 2026-12-02: "unreadable until restored sounds fine"): **archived means unreadable until
-       restored.** Archiving is one commit that sets one value, unique per archive, on every live row of the subtree
-       (lines, links, members, switches, ticks, the rows naming its sessions' agents elsewhere, the things no live link
-       keeps, the marks on all of these); the World's caches keep only live rows, so the archive takes them out of
-       memory and every holder at or below is denied, a new hold refused as for no workspace. Restore, through the
-       nearest live workspace above, brings back exactly what that archive took, and each archived workspace between
-       with what is at it (not their other children); one commit each, no job and no half state. The archived children
-       and roots lists read the store: a source of the visible archived children, recomputed by three statements and
-       judged by the same access rules, while the fold is open, read again only after an archive, a restore or the
-       removal of an archived workspace that changes it (the only writes of archived rows a caller makes, so the caches
-       never need to tell one) and when who is present above it changes. A row's stamp is the archive that holds it out:
-       a row about a session's agent sits in a workspace too, and restoring one of the two while the other stays
-       archived gives it the other's value. Marks follow their row, also a thing's archived with its last live links.
-       `Things.archivedOf` answers a boolean by two keyed reads and has no bound of its own (server code only; a wire
-       caller is bounded at its own method). Rejected: archived readable as before through a second access path over
-       archived rows (a second residency, ERNDL-1355's, rejected before); the earlier mark that decided no access (it
-       kept every archived row in memory for good); a tick on the workspace itself; a per-row mark from the session
-       family member.
+       `moveThing`, `renameThing` and `setView` take things only: a workspace is no thing, and moving a workspace is its
+       own method, 202). Amended with ERNDL-1379 (Mario, 2026-12-02: "unreadable until restored sounds fine"):
+       **archived means unreadable until restored.** Archiving is one commit that sets one value, unique per archive, on
+       every live row of the subtree (lines, links, members, switches, ticks, the rows naming its sessions' agents
+       elsewhere, the things no live link keeps, the marks on all of these); the World's caches keep only live rows, so
+       the archive takes them out of memory and every holder at or below is denied, a new hold refused as for no
+       workspace. Restore, through the nearest live workspace above, brings back exactly what that archive took, and
+       each archived workspace between with what is at it (not their other children); one commit each, no job and no
+       half state. The archived children and roots lists read the store: a source of the visible archived children,
+       recomputed by three statements and judged by the same access rules, while the fold is open, read again only after
+       an archive, a restore or the removal of an archived workspace that changes it (the only writes of archived rows a
+       caller makes, so the caches never need to tell one) and when who is present above it changes. A row's stamp is
+       the archive that holds it out: a row about a session's agent sits in a workspace too, and restoring one of the
+       two while the other stays archived gives it the other's value. Marks follow their row, also a thing's archived
+       with its last live links. `Things.archivedOf` answers a boolean by two keyed reads and has no bound of its own
+       (server code only; a wire caller is bounded at its own method). Rejected: archived readable as before through a
+       second access path over archived rows (a second residency, ERNDL-1355's, rejected before); the earlier mark that
+       decided no access (it kept every archived row in memory for good); a tick on the workspace itself; a per-row mark
+       from the session family member.
      - **`moveThing`** is one commit on the destination's `Workspace`: Link at both ends, the caller let in on the thing
        at `from`, the thing not hidden on the way when `from` is above (a sideways move has no way down to hide it on),
        not linked here already, the nearest-stacking rule; a workspace is moved by its own method (202). Rejected:
@@ -1746,31 +1746,33 @@ builds it.
 ## Moving a workspace (ERNDL-1343, 2026-12-02)
 
 202. DECIDED (Mario, 2026-12-02: "we need to be able to move workspaces", with the answers to the plan's questions;
-     built with [ERNDL-1343 p4: moving workspaces](https://linear.app/earendil/issue/ERNDL-1343), planned; supersedes
-     79): **a workspace moves, with its subtree, in one commit.** `moveWorkspace({ workspace, to })` on the parent's
-     `Workspace`, given by Link there and checked at `to` too, sets the line's parent and rewrites the path text of its
-     line and every line below it, archived ones included, by one statement; the line's `path` column goes (the path is
-     read from its path text), and a removal's run finds what is left below a cut workspace by parent, so no other row
-     stores a path. The commit's check decides every race (`to` neither it nor below it, holding workspaces, `madeIn`;
-     anything archived or removed first refuses it as for none). The uses of groups managed by a workspace it leaves
-     (put-ins, tick rows, invites below it) are removed in the same commit and counted. Stored choices naming a thing
-     that no longer comes down are left as they are and read as unavailable until re-picked; a pre-move report
-     (`moveReport`, under the same check) says what the move takes: the lost things (named where the caller is let in on
-     them), who loses the workspace (named where the caller sees people), the group uses, and the stored choices naming
-     a lost thing in its live sessions, counted by each plugin's own index (`ThingReferences`); archived sessions are
-     left out of the counts and the report says so. On the page, `MoveDialog`, one drop rule (`useMoveDrop`: a move that
-     takes nothing and no option is on for moves at once with an Undo), a drag helper (`useWorkspaceDrag`) and a kind's
-     options (`moveOption`, data with an `offer`, so the drop rule knows the default without rendering); a page that
-     showed a target at a path follows its new path in place (`?app=` kept only while its root kind is on the new path
-     or the app is global), Back too, for the document's life; cold links to an old path stay not available. The views a
-     move reaches are only those at, above or below its old and new places, and a paged window it leaves with no row
-     asks its next page itself. Measured on the proof's largest project (10,188 sessions): about 0.4 s for the commit.
-     Rejected: keeping the refusal (remaking a subtree changes every id, transcript and tick); deriving paths by walking
-     parents (the cost moves to every subtree read); a move in background commits (a half-moved tree the index must
-     answer by parent); export and import (nothing keeps its id); refusing moves that strand a choice or restricting
-     where a workspace may go (every useful move strands one); refusing a move over managed groups' uses (the person
-     would clean up by hand what the move can do); rewriting old links (no address is rewritten by id, as decided for
-     apps by the address).
+     built with [ERNDL-1343 p4: moving workspaces](https://linear.app/earendil/issue/ERNDL-1343); supersedes 79): **a
+     workspace moves, with its subtree, in one commit.** `moveWorkspace({ workspace, to })` on the parent's `Workspace`,
+     given by Link there and checked at `to` too, sets the line's parent and rewrites the path text of its line and
+     every line below it, archived ones included, by one statement; the line's `path` column goes (the path is read from
+     its path text), and a removal's run finds what is left below a cut workspace by parent, so no other row stores a
+     path. The commit's check decides every race (`to` neither it nor below it, holding workspaces, `madeIn`; anything
+     archived or removed first refuses it as for none). The uses of groups managed by a workspace it leaves (put-ins,
+     tick rows, invites below it) are removed in the same commit and counted. Stored choices naming a thing that no
+     longer comes down are left as they are and read as unavailable until re-picked; a pre-move report (`moveReport`,
+     under the same check, compared at the workspace itself: what it hides from above is no loss) says what the move
+     takes: the lost things (named where the caller is let in on them; a thing of a kind stacking `nearest` the
+     destination replaces with another of its kind is not lost), who loses the workspace (named where the caller sees
+     people), the group uses, and the stored choices naming a lost thing in its live sessions and the things linked
+     there (a Defaults), counted by each plugin's own index (`ThingReferences`); archived sessions are left out of the
+     counts and the report says so. On the page, `MoveDialog`, one drop rule (`useMoveDrop`: a move that takes nothing
+     and no option is on for moves at once with an Undo), a drag helper (`useWorkspaceDrag`) and a kind's options
+     (`moveOption`, data with an `offer`, so the drop rule knows the default without rendering); a page that showed a
+     target at a path follows its new path in place (`?app=` kept only while its root kind is on the new path or the app
+     is global), Back too, for the document's life; cold links to an old path stay not available. The views a move
+     reaches are only those at, above or below its old and new places, and a paged window it leaves with no row asks its
+     next page itself. Measured on the proof's largest project (10,188 sessions): about 0.4 s for the commit. Rejected:
+     keeping the refusal (remaking a subtree changes every id, transcript and tick); deriving paths by walking parents
+     (the cost moves to every subtree read); a move in background commits (a half-moved tree the index must answer by
+     parent); export and import (nothing keeps its id); refusing moves that strand a choice or restricting where a
+     workspace may go (every useful move strands one); refusing a move over managed groups' uses (the person would clean
+     up by hand what the move can do); rewriting old links (no address is rewritten by id, as decided for apps by the
+     address).
 
 ## The model providers built (ERNDL-1260, 2026-12-02)
 
@@ -1934,6 +1936,13 @@ builds it.
      draws there), the same on the phone's places sheet; a reader present only below gets none. Why: on a fresh Pi, with
      no app to reach yet, the switcher offered an owner only Home and no way to Pi. Rejected: a "Workspaces" group with
      Pi's children (the switcher lists apps).
+     207 addendum ([ERNDL-1507](https://linear.app/earendil/issue/ERNDL-1507), Mario, 2026-12-03): an anchored app
+     reaching exactly one workspace of its root kind is one entry under Apps, named by the app, opening that workspace;
+     with two or more it keeps its group, an entry per workspace by name. Apps lists those on the current path first,
+     then the global apps, then the rest. Why: a fresh Pi's coding app read twice, a group "Coding" holding "Coding".
+     Rejected: always grouping by app and naming the places only when there are several (one-entry groups stay). And
+     the Pi entry above becomes "Pi settings" at the menu's bottom, beside "Use as home for everyone", opening Pi's
+     Settings face: right under Home, "Pi" read as a second home; the Settings face is what the name says.
 
 ## The people pages (ERNDL-1273, 2026-12-03)
 
@@ -2213,3 +2222,58 @@ builds it.
      - **Known consequences:** a project's Defaults are fixed, so its screen never offers Use inherited; a session is a
        leaf, so its own defaults change nothing below it; hiding the defaults that apply where a nearer thing of the
        kind dropped the farther ones (decision 75) leaves none applying there.
+
+## Home is a launcher (ERNDL-1493, 2026-12-03)
+
+217. DECIDED (Mario, 2026-12-03: "we need that home screen app, simple version, now, people try p4 and can't find
+     coding"; the main session on the build and its review; supersedes 175's "no launcher; Super Admin is home"):
+     - **Home is the home plugin's launcher:** a built-in plugin `home` registers the global app `home.app`, which
+       draws every app the reader can reach as tiles (the chrome's `AppTiles`: the app switcher's own groups, so the
+       same apps, order and links, new apps showing up by themselves), with a first-login card above them while no model
+       provider reaches a new session in Pi (an owner signs in there; anyone else present in Pi reads that the owner
+       does) and a card on why a Pi connects to Radius (copy only for now). Super Admin (`admin.app`, ERNDL-1274) is
+       one of the tiles and draws at home by `/?app=admin.app` or an owner's "Use as home for everyone"; ERNDL-1274's
+       "no launcher" is superseded with 175's.
+     - **A fresh Pi's default is the home app:** the things layer's `Things.offerDefaultApp({ app })` (server code)
+       sets the install's default in one write only while none is set; the home plugin calls it at its start. A default
+       once set never goes back to none, so an owner's choice is never replaced and the conditional write is the record
+       (no store of the plugin's own). Rejected: a record table as the coding starter keeps (nothing for it to add).
+     - **The switcher lists no second Home:** at home its Apps group leaves out the global app home resolves to (the
+       install's default, else the first global app), whose entry would open Home's own address; on a workspace it
+       stays, opening that workspace with the app (another screen: Super Admin's tree starting there). The tiles follow
+       it, and leave out the app drawing the page.
+     - **The card reads Pi's providers list, never the catalogs:** `NewSessionModels` at Pi, complete and listing none;
+       the picker's hooks, which follow every provider's models, are not for a yes-or-no question.
+     - **The tiles are the chrome's component** (`AppTiles { page }`, `/v1/web`), not the switcher's module imported by
+       another plugin: the switcher's reach is page state of the chrome's bundle, which a second copy wouldn't see.
+     - Next, each its own item when taken: the app and plugin builder, tiles for providers, people and groups, a Radius
+       connection on first start, a tour of the tiles.
+
+## Who sent an input built (ERNDL-1485, 2026-12-04)
+
+218. DECIDED (Mario, "a custom user message entry with structured data e.g. kind + id", and "anyone who can see a
+     transcript surely can see the names of others in the transcript"; the main session on the plan of [ERNDL-1485 Who
+     sent an input: recorded in the entry and told to the model](https://linear.app/earendil/issue/ERNDL-1485)): **every
+     input records who sent it, and the model is told.**
+     - **The entry:** Durable's input entry `harness.input` with data `{ author }` (`InputAuthor`: a person by id and
+       name, another session's agent by its session and name, a subagent's report by its conversation, name and
+       outcome); later fields come beside `author`, optional (the mentions of [ERNDL-1496 Structured inputs: mentions
+       that expand](https://linear.app/earendil/issue/ERNDL-1496)). Rejected: a `Caller` (no names, and a `server` no
+       input has); p3's text frame around a subagent's report (the data and the block carry its name and outcome).
+     - **The model:** a sender block the harness writes as the user message's first part (`<sender kind="person"
+       id="…" name="Anna"/>`, every value escaped, attributes in a fixed order per kind), and the harness's own
+       `senders` section, fixed text, right after code mode's: inputs from people and agents carry the block, Durable's
+       own user messages (a summary, a handoff, a hook's continuation) none, and the model infers no sender for them.
+       Readers never parse it: the author from the entry, the said text from the parts after the block, by position.
+     - **Names at send time:** a person's as the sign-in that sends recorded it (`principal.name` of the call's own
+       caller, not of the person's shared feed object): a rename reaches the model's blocks from their next sign-in,
+       accepted; rejected: `SessionAgent` carrying the current name (a base change) and
+       the worker following the people list (a whole list per worker). The page draws the stored name at once and
+       refines a person's live by id from the session's people list, held once per page; no visibility check on a line.
+     - **Who writes:** the transcript's Send its admitted person, the request id that person's own; the session's own
+       worker and the server are refused there (Send is the people's tick) and submit through `SessionHarness`. A
+       subagent's report and the main agent's message to its subagent are [ERNDL-1266
+       Subagents](https://linear.app/earendil/issue/ERNDL-1266)'s; a coordinator's agent waits for a route between
+       sessions. A `pi.user` entry is Durable's own (a hook's continuation): drawn as "Agent", not as the reader's.
+     - **The page:** the reader's own message at the end side named "You" with the status room; anyone else's at the
+       start side under `SenderLine`; one "Queued" note per run of one sender queued the same way.

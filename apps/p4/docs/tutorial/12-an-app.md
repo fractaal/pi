@@ -1010,8 +1010,9 @@ Its `messages.ts` holds `active: "Active sessions"` and `more: "More"`.
    Another Coding is made like any workspace kind (no `madeIn`), never a Project outside one (`madeIn:
    ["coding.coding"]`).
 2. Its make commit would make Coding's coding tools and subagents, fixed in Coding (once their kinds are registered).
-   The switcher lists the coding app on Coding; its start asks her to sign in while no model reaches a new session
-   there, and she links her login. What comes from Pi (This device, the vault, the Defaults) reaches it from above.
+   The switcher lists the coding app under Apps, opening her one Coding; its start asks her to sign in while no model
+   reaches a new session there, and she links her login. What comes from Pi (This device, the vault, the Defaults)
+   reaches it from above.
 3. Anna presses "New project" in Coding: `ProjectMake` hands `{ folder: "/home/anna/p3-things" }` (the machine and
    the model left out). The commit makes p3 with Project's default ticks and its fixed Defaults: that folder on This
    device, Coding's model. The app opens p3, which the rail lists and expands; a session made in p3 starts in its
@@ -1039,6 +1040,32 @@ Coding now starts with gpt-5.5, and so does a new project's fixed Defaults when 
 inherited" unlinks Coding's: the row reads "from Pi" again. (A session can override too, but it is a leaf: its own
 defaults change no session below it.)
 
+**Anna moves Deploy fix from p3 to pi-mono.** She drags its row in the rail onto pi-mono (the rail's drop calls
+`useMoveDrop`; the rail's drag is [ERNDL-1513](https://linear.app/earendil/issue/ERNDL-1513) (planned): until then Super
+Admin's tree drags it, or Move to opens the same dialog). The move's report is read first: nothing stops coming (both
+projects are in Coding), but the sessions plugin's line in the Move dialog offers "Work in the new place's folder (This
+device:/home/anna/pi-mono)", on at first: pi-mono's nearest Defaults names that folder and Deploy fix works in p3's.
+Since an option is on, the drop opens the dialog instead of moving at once. Anna presses Move: one commit puts Deploy
+fix under pi-mono, then the option's step calls the agent thing's `moveLocation` for the session's default and for its
+main conversation, each checked as any move (Configure on its agents, This device usable there). Her open tab follows to
+`/w/<pi>/<coding>/<pi-mono>/<deploy-fix>`.
+
+```ts
+// excerpt: sessions/web.tsx, the folder option (follow-folder.ts)
+moveOption(self, {
+  kinds: [SessionWorkspace.name],
+  offer: async ({ workspace, to, host }, ctx) => {
+    // the nearest Defaults at `to` the mover sees, where the session's default and its main conversation work, and the
+    // machine as `Machines` answers it at `to`: offered only where either works elsewhere and the mover may choose
+    return { label: messages.message("followFolder", machine.name, location.folder), byDefault: true,
+      run: async (runCtx) => {   // the agent thing held for the call, with Configure
+        await agent.moveLocation({ location }, runCtx);                                   // the default
+        await agent.moveLocation({ conversation: MAIN_CONVERSATION, location }, runCtx);  // the main conversation
+      } };
+  },
+});
+```
+
 **Anna switches Skills off in Deploy fix.** From above's switch calls `hideThing({ thing: skills, shown: false })`
 on Deploy fix's `Workspace`. Deploy fix's agent no longer holds the skills thing; its part is called with an empty list
 and its prompt section goes. Every other session keeps the skills.
@@ -1064,6 +1091,7 @@ and its prompt section goes. Every other session keeps the skills.
 | `SessionDefaultsKind` | what a new session starts with; `stacking: "nearest"` |
 | `workspaceView(self, { view, title, View, kinds?, route })` | a view on every workspace, of any workspace kind, or on `kinds` only (a third-party sidebar) |
 | `useThings(workspace, { of: Kind })` | its rows nearest last: the last is the one here (`from === null`), else the nearest above |
+| `moveOption(self, { kinds, offer })` | a workspace kind's plugin's line in the Move dialog: offered before the move, its step run after it (the sessions plugin's folder option) |
 | `useManagedThings(workspace, filter)` | the management listing: bare rows for Hide, Link and Manage ticks holders |
 | `ThingPart { workspace, thing, part: "Settings", readOnly }`, `ThingSettingsProps` | a kind's Settings part embedded; `readOnly` where the screen writes elsewhere (a thing from above) |
 | `ThingKindsView` (`kinds[name].stacking`) | every kind's data on the page: which kinds stack `nearest` |

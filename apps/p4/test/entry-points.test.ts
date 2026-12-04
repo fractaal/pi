@@ -7,9 +7,9 @@
 // `thingAs`, the interface-wide parts, headings and views); ERNDL-1391 moves `checkValue` to `/v1` (`/v1/server` keeps
 // it) and adds the icons Max roam uses to `/v1/web`; ERNDL-1276 the read mark `ReadAt` to `/v1` and the status mark
 // (`markOf`, `SessionMark`) and `messageOf` (a refusal's message, told apart by its key) to `/v1/web`; ERNDL-1509
-// `pickApp` (which app draws a target, the page host's own rule) to `/v1/web`. `api.test.ts`
-// pins the module graphs (`/v1` holds no Node module, a worker never reaches `/v1/server`); the bases' file lists
-// (`bases.test.ts`, with the base change detection) pin each base's files.
+// `pickApp` (which app draws a target, the page host's own rule) to `/v1/web`. `api.test.ts` pins the module graphs
+// (`/v1` holds no Node module, a worker never reaches `/v1/server`); the bases' file lists (`bases.test.ts`, with the
+// base change detection) pin each base's files.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -60,6 +60,7 @@ describe("the entry points", () => {
 			"ChildPresence",
 			"ChildRow",
 			"ChildRowOrder",
+			"ChoiceCount",
 			"CodingToolsKind",
 			"Column",
 			"CompactionEntry",
@@ -75,7 +76,9 @@ describe("the entry points", () => {
 			"FileVaultKind",
 			"Group",
 			"HostFailures",
+			"INPUT_ENTRY",
 			"ImageRef",
+			"InputAuthor",
 			"KindView",
 			"LINK_PROTOCOL",
 			"Line",
@@ -85,6 +88,7 @@ describe("the entry points", () => {
 			"LocateAnswer",
 			"Location",
 			"LocationOrNull",
+			"LostThing",
 			"MAIN_CONVERSATION",
 			"MAKE_ANY",
 			"MachineRow",
@@ -100,6 +104,8 @@ describe("the entry points", () => {
 			"ModelProviderInfo",
 			"ModelProviderModels",
 			"ModelProviderV1",
+			"MoveReport",
+			"MovedUses",
 			"MyMarks",
 			"MySignIn",
 			"MySignIns",
@@ -177,12 +183,16 @@ describe("the entry points", () => {
 			"defineWorkspace",
 			"evolveInterface",
 			"failingPlugins",
+			"inputAuthor",
+			"inputDraft",
 			"makeTick",
 			"marked",
 			"mayMake",
 			"partyKey",
 			"pluginState",
 			"reportError",
+			"saidParts",
+			"senderText",
 			"sourceKey",
 			"touchedSince",
 			"unread",
@@ -258,6 +268,7 @@ describe("the entry points", () => {
 			"sameStart",
 			"serveMarks",
 			"serveSelections",
+			"serveThingReferences",
 			"setRowFacts",
 			"startSetOf",
 			"thingAs",
@@ -340,6 +351,7 @@ describe("the entry points", () => {
 			names.filter((name) => !name.endsWith("Icon")),
 			[
 				"AddThing",
+				"AppTiles",
 				"Apps",
 				"CodingSessionParts",
 				"Components",
@@ -356,6 +368,9 @@ describe("the entry points", () => {
 				"LinkBase",
 				"ManageDialog",
 				"ModelPicker",
+				"MoveDialog",
+				"MoveOptions",
+				"MovedNotice",
 				"PageConnection",
 				"PageHolds",
 				"PageHostBinding",
@@ -400,6 +415,7 @@ describe("the entry points", () => {
 				"markOf",
 				"matchesWords",
 				"messageOf",
+				"moveOption",
 				"navigate",
 				"openPane",
 				"pageHold",
@@ -409,6 +425,7 @@ describe("the entry points", () => {
 				"parsePaneTree",
 				"personView",
 				"pickApp",
+				"pickHomeApp",
 				"pluginTitle",
 				"redirect",
 				"sameTree",
@@ -439,6 +456,7 @@ describe("the entry points", () => {
 				"useManagedThings",
 				"useMe",
 				"useMessageText",
+				"useMoveDrop",
 				"useNames",
 				"useNarrowViewport",
 				"useNewSessionModels",
@@ -463,6 +481,7 @@ describe("the entry points", () => {
 				"useViewOrder",
 				"useWhoMay",
 				"useWorkspace",
+				"useWorkspaceDrag",
 				"workspacePage",
 				"workspaceView",
 			],

@@ -69,14 +69,22 @@ export {
 	ToolResultEntry,
 	UserEntry,
 } from "@earendil-works/pi-durable";
-// The harness's shared names: how a conversation is named outside Durable, where one works and which model it runs.
+// The harness's shared names: how a conversation is named outside Durable, where one works and which model it runs;
+// who sent an input (its entry, its author and the sender block the model reads first).
 export {
 	ConversationKey,
 	conversationId,
 	conversationKey,
+	INPUT_ENTRY,
+	InputAuthor,
+	type InputData,
+	inputAuthor,
+	inputDraft,
 	Location,
 	MAIN_CONVERSATION,
 	ModelChoice,
+	saidParts,
+	senderText,
 	THINKING_LEVELS,
 	ThinkingLevel,
 } from "../../../plugins/harness/contract.ts";
@@ -136,6 +144,7 @@ export {
 export { Locate, LocateAnswer, PathRow } from "../../../plugins/things/locate.ts";
 export { MAKE_ANY, type Makes, makeTick, mayMake } from "../../../plugins/things/makes.ts";
 export { defineMark, type Mark, type MarkOptions, type MarkValue, MyMarks } from "../../../plugins/things/marks.ts";
+export { ChoiceCount, LostThing, MovedUses, MoveReport } from "../../../plugins/things/moves.ts";
 export { Person, PersonGroup, PersonInfo } from "../../../plugins/things/person.ts";
 export {
 	allOf,

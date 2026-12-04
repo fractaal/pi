@@ -102,7 +102,7 @@ export {
 // React DOM's portal, for a component that renders into an element elsewhere on the page (the top bar's slot): the
 // page's one React DOM, which a web facet also imports as the host package `react-dom`.
 export { createPortal } from "react-dom";
-export { TopBarSlot, WorkspaceSwitcher } from "../../../plugins/chrome/contract.web.ts";
+export { AppTiles, TopBarSlot, WorkspaceSwitcher } from "../../../plugins/chrome/contract.web.ts";
 export { type CodingSessionPart, CodingSessionParts } from "../../../plugins/coding/contract.web.ts";
 export { useMachines } from "../../../plugins/environments/contract.web.ts";
 export { LinkBase, useLinkHref } from "../../../plugins/host-bridge/contract.web.ts";
@@ -147,6 +147,8 @@ export {
 	type AppView,
 	appView,
 	compareNames,
+	type DraggedWorkspace,
+	type DragProps,
 	FromLabel,
 	type GroupViewProps,
 	groupView,
@@ -168,8 +170,18 @@ export {
 	type ListScreen,
 	type MakeProps,
 	ManageDialog,
+	MoveDialog,
+	type MoveDialogProps,
+	type MoveDrop,
+	type MoveDropArgs,
+	MovedNotice,
+	type MoveOffer,
+	type MoveOfferArgs,
+	type MoveOption,
+	MoveOptions,
 	matchesWords,
 	messageOf,
+	moveOption,
 	type Names,
 	type PageContent,
 	type PagedHold,
@@ -185,6 +197,7 @@ export {
 	pageHold,
 	personView,
 	pickApp,
+	pickHomeApp,
 	pluginTitle,
 	type RegisteredApp,
 	type RegisteredApps,
@@ -216,6 +229,7 @@ export {
 	useManagedThings,
 	useMe,
 	useMessageText,
+	useMoveDrop,
 	useNames,
 	useOpenWorkspace,
 	usePageView,
@@ -232,6 +246,7 @@ export {
 	useViewOrder,
 	useWhoMay,
 	useWorkspace,
+	useWorkspaceDrag,
 	type ViewChoice,
 	type ViewHost,
 	ViewHostProvider,
@@ -241,6 +256,8 @@ export {
 	type WholeHold,
 	type WhoMayHold,
 	type WhoMayParties,
+	type WorkspaceDrag,
+	type WorkspaceDropTarget,
 	type WorkspaceKindView,
 	type WorkspacePageParts,
 	type WorkspaceView,
