@@ -15,13 +15,14 @@ export const messages = defineMessages("things", {
 		// A denied target names nothing: no name, kind or icon of it reaches the page (the hidden-names rule).
 		notAvailable: "Not available",
 		noView: "Nothing here shows this yet.",
-		// A screen names a World view no plugin registers now (its plugin uninstalled, or not yet loaded).
-		worldViewUnknown: "This list isn't available.",
-		worldViewOwners: "Only an owner may see this list.",
+		// A screen names a Selection no plugin registers now (its plugin uninstalled, or not yet loaded).
+		selectionUnknown: "This list isn't available.",
+		selectionOwners: "Only an owner may see this list.",
 		catchingUp: "This was just updated. Try again in a moment.",
 		tickNotFor: (tick: string, party: string) => `${tick} cannot be given to ${party}.`,
 		// No workspace named: the person may not be present where the thing is linked (decision 96).
 		belowLink: "Ticks are given where this is linked; here they can only be taken away.",
+		tickPresent: "Present",
 		tickMake: "Make",
 		tickLink: "Link",
 		tickHide: "Hide",
@@ -31,6 +32,7 @@ export const messages = defineMessages("things", {
 		tickSetHome: "Set the home for everyone",
 		tickChange: "Change members",
 		notOffered: "This person can't be added here: put them in a workspace you share first, or invite them.",
+		markBelow: "A newer value was already saved here.",
 		groupNotManaged: "This group's members are changed by its manager, not here.",
 		mayNotLink: "To link this here you need Link here and where it comes from above.",
 		notLinkedHere: "This is not linked here.",

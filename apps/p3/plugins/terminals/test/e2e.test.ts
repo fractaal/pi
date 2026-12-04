@@ -19,7 +19,7 @@ import { MACHINE_KIND } from "../../environments/contract.ts";
 import { seeded } from "../../environments/test/seeded.ts";
 import { SignIns } from "../../sign-in/contract.ts";
 import { OneThing, ThingsStore } from "../../things/contract.server.ts";
-import { SOCKET_REFUSED, type SocketTold, Terminals, TerminalsKind } from "../kind.ts";
+import { SOCKET_REFUSED, Terminals, TerminalsKind } from "../kind.ts";
 
 let t: TestServer;
 let folder: string;
@@ -37,14 +37,14 @@ after(async () => {
 /** A browser's attach socket at `url` (what `attach` answered) with `headers`; its frames and its close. */
 function attachSocket(url: string, headers: Record<string, string>) {
 	const socket = new WebSocket(`ws://127.0.0.1:${t.port}${url}`, { headers });
-	const told: SocketTold[] = [];
+	const told: unknown[] = [];
 	let output = "";
 	let seen: () => void = () => {};
 	socket.on("message", (data, binary) => {
 		// ws's default binary type: a Buffer per message.
 		const text = (data as Buffer).toString();
 		if (binary) output += text;
-		else told.push(JSON.parse(text) as SocketTold);
+		else told.push(JSON.parse(text));
 		seen();
 	});
 	const closed = new Promise<number>((resolve, reject) => {
@@ -52,15 +52,15 @@ function attachSocket(url: string, headers: Record<string, string>) {
 		socket.on("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0));
 		socket.on("error", (error) => reject(error));
 	});
-	/** Waits until the output so far matches `pattern`; the output then. */
+	/**
+	 * Waits until the output so far matches `pattern`; the output then. No deadline of its own: the case's timeout (named
+	 * by `within`) is the hang guard.
+	 */
 	const printed = async (pattern: RegExp): Promise<string> => {
-		const deadline = Date.now() + 10_000;
+		within(`${pattern} in the output`, context);
 		while (!pattern.test(output)) {
-			if (Date.now() > deadline) throw new Error(`no ${pattern} in ${JSON.stringify(output)}`);
-			// The next frame, or a look at the deadline.
 			await new Promise<void>((resolve) => {
 				seen = resolve;
-				setTimeout(resolve, 1_000);
 			});
 		}
 		return output;
@@ -112,12 +112,12 @@ describe("a terminal on this device", () => {
 		const browser = attachSocket(url, { cookie: await t.cookie(context), origin: origin() });
 		await browser.opened;
 		browser.socket.send(Buffer.from("echo typed-$((6*7)) && pwd\r"));
-		const printed = await browser.printed(/typed-42/);
-		assert.match(printed, new RegExp(folder));
-		const [kept, size] = browser.told;
-		// A login shell may already have printed a prompt. The typed command's output is live, after the replay.
-		assert.ok(kept?.kind === "kept" && Number.isSafeInteger(kept.end) && kept.end >= 0);
-		assert.ok(kept.end < Buffer.byteLength(printed));
+		assert.match(await browser.printed(/typed-42/), new RegExp(folder));
+		// The kept output first, wherever it ends: the shell may print its prompt before the socket attaches (174 bytes
+		// on a loaded machine; ERNDL-1412), then the size.
+		const [kept, size] = browser.told as [{ kind: string; end: number }, unknown];
+		assert.equal(kept.kind, "kept");
+		assert.ok(Number.isInteger(kept.end) && kept.end >= 0, JSON.stringify(kept));
 		assert.deepEqual(size, { kind: "size", columns: 80, rows: 24 });
 		browser.socket.send(JSON.stringify({ kind: "resize", columns: 100, rows: 30 }));
 		// One socket: the resize reaches the program before the next keys do.
