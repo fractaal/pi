@@ -32,7 +32,7 @@ Work autonomously within the agreed task. Local builds, tests, checks, unpublish
 - In `packages/coding-agent`, resolve package assets through helpers in `src/config.ts`. Do not use `__dirname` directly; the helpers account for source checkouts, npm installations, and standalone binaries.
 - Never remove or downgrade code to fix type errors from outdated deps; upgrade the dep instead.
 - Use only erasable TypeScript syntax (Node strip-only mode) in code checked by the root config (`packages/*/src`, `packages/*/test`, `packages/coding-agent/examples`): no parameter properties, `enum`, `namespace`/`module`, `import =`, `export =`, or other constructs needing JS emit. Use explicit fields with constructor assignments.
-- Always ask before removing functionality or code that appears intentional.
+- Ask before removing intentional functionality. In routine upstream syncs, take upstream's retirement of an inherited app as-is if the fork does not ship it, no known consumer uses it, and no documented fork guarantee requires it. Run the normal verification; do not add a compatibility shim.
 - Do not preserve backward compatibility unless the user asks for it.
 - Never hardcode key checks (e.g. `matchesKey(keyData, "ctrl+x")`). Add defaults to `TUI_KEYBINDINGS` (`packages/tui`) or `APP_KEYBINDINGS` (`packages/coding-agent`) so they stay configurable.
 - Never modify generated model files directly; update the catalog definitions in `packages/ai/catalog/` instead (see its README), then regenerate. Unlike upstream, this fork commits the generated snapshot in `packages/ai/src/providers/data/`, including its manifest, so offline builds and releases use reviewed data rather than live provider APIs. Review and commit that snapshot with model-definition changes; including generated wrappers and ordinary upstream model metadata changes is OK.
@@ -126,11 +126,7 @@ Before writing or reviewing plugin code in `apps/p2` (server and worker facets, 
 
 ## Working on p4
 
-Work on p4 (`apps/p4`: its base, its plugins, its docs) starts by reading [apps/p4/docs/README.md](apps/p4/docs/README.md), then the guides it lists, in its order, in full, and the target API it names. Follow them.
-
-## Working on p3 (Pi Roam) packages
-
-Work on a p3 (Pi Roam) package in `apps/p3` starts by reading [apps/p3/docs/README.md](apps/p3/docs/README.md), then the guides it lists, in its order, in full. Follow them. p3's guides moved to `apps/p4/docs/` with the target API; its README points there.
+Work on p4 (`apps/p4`: its base, its plugins, its docs) starts by reading [apps/p4/docs/README.md](apps/p4/docs/README.md), then the reading path it gives for your role, in order, in full. Follow them.
 
 ## Building p2's web UI
 

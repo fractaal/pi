@@ -31,6 +31,8 @@
 - Added the `openrouter-images` API (`POST <baseUrl>/images`) for OpenRouter image models that are not served on `/chat/completions`, and updated the OpenRouter catalog source to select between `openrouter-images` and `openrouter-chat-images` from each model's `endpoints`
 - Added the decision models `jev-1.14`, `gemini-decision-1` and `gpt-6-luna-decision` as `opencode-go` and `opencode` classifier models, with text and image input; Zen's `jev-1.13` and `jev-1.13-free` now also take images and have a 64K context window ([#12484](https://github.com/earendil-works/pi/issues/12484))
 - Added Baseten's decision models (bison-1, groundhog-1, elephant-1, mammoth-1, joey-1) as `baseten` classifier models on its System One endpoint, with text and image input ([#12712](https://github.com/earendil-works/pi/issues/12712))
+- Added `compat.supportsTemperature` to `openai-completions`, `openai-responses`, `azure-openai-responses`, `google-generative-ai`, `google-vertex`, `mistral-conversations`, and `bedrock-converse-stream` (matching `anthropic-messages`), populated from OpenRouter's `supported_parameters` and OpenAI/Anthropic family rules (which match OpenAI model IDs with provider prefixes such as `openai/` and Bedrock `*.openai.`) so unsupported models omit `temperature` consistently across native and gateway hosts. On the OpenAI Completions and Responses APIs it also accepts `"effort-none"`, which sends `temperature` only when the request's reasoning effort is `none`; the catalog sets it for OpenAI GPT-5.1+ and GPT-6 models, which accept `temperature` only then, and `false` for the first GPT-5 models and o-series models
+- Added optional `rank` and `label` model fields: a provider ranks secondary entries below similar ones and labels where a model comes from; the faux provider accepts both ([#12926](https://github.com/earendil-works/pi/pull/12926))
 
 ### Changed
 
@@ -105,6 +107,8 @@
 - Fixed Groq rejecting tool calls with HTTP 400 `missing properties` when a model left out an optional argument: Groq models no longer get strict tool schemas, because Groq does not constrain tool-call arguments ([#12653](https://github.com/earendil-works/pi/issues/12653))
 - Fixed URL-safe base64 Google thought signatures being dropped on replay, which made Gemini 3+ answer every follow-up to a tool call with `400 INVALID_ARGUMENT` on Gemini-compatible hosts that return them ([#12637](https://github.com/earendil-works/pi/issues/12637))
 - Fixed `upstream_error: upstream SSE stream failed` gateway errors not being retried automatically ([#12605](https://github.com/earendil-works/pi/issues/12605))
+- Fixed `openai-codex-responses` sending `temperature`, which the ChatGPT Codex backend rejects at every reasoning effort ([#11063](https://github.com/earendil-works/pi/issues/11063))
+- Fixed Azure and Cloudflare AI Gateway OpenAI GPT-5.1 to GPT-6 models sending no reasoning effort with thinking off: they now send `none`, as on OpenAI, so thinking can be turned off and `temperature` is sent
 
 ### Removed
 

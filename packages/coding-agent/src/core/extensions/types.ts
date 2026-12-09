@@ -609,14 +609,14 @@ export interface ToolNamespace {
 	name: string;
 	/**
 	 * Other names that refer to the namespace where tools look it up by name (codemode's
-	 * `describeNamespace()` and the `namespace` option of `searchTools()`), for example `docs`.
+	 * `api()`, `describeNamespace()` and the `namespace` option of `searchTools()`), for example `docs`.
 	 */
 	aliases?: readonly string[];
 	/** Short summary shown once with the group in model-facing tool listings. */
 	description?: string;
 	/**
 	 * Longer usage guidance, such as MCP server instructions. Not part of tool listings; tools that
-	 * describe the namespace on request (codemode's `describeNamespace()`) return it.
+	 * describe the namespace on request (codemode's `api()` when short, `describeNamespace()`) return it.
 	 */
 	instructions?: string;
 }
@@ -2123,6 +2123,10 @@ interface ProviderModelConfigBase {
 	cost: AnyModel["cost"];
 	/** Custom headers for this model. */
 	headers?: Record<string, string>;
+	/** Place among similar matches in model lists and fuzzy lookups. Lower sorts first; unset is 0. */
+	rank?: number;
+	/** Short note that model lists show next to the model and search. */
+	label?: string;
 }
 
 /** Chat model configuration. Omitted `type` is normalized to `"chat"`. */
@@ -2246,7 +2250,7 @@ export type GetActiveToolsHandler = () => string[];
 /** Tool info with name, description, parameter schema, prompt guidelines, and source metadata. */
 export type ToolInfo = Pick<
 	ToolDefinition,
-	"name" | "description" | "parameters" | "promptGuidelines" | "reachesTools"
+	"name" | "description" | "parameters" | "outputSchema" | "promptGuidelines" | "reachesTools"
 > & {
 	exposure: ToolExposure;
 	namespace?: ToolNamespace;
