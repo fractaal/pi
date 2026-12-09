@@ -19,6 +19,7 @@ import {
 	type FacetHost,
 	invalid,
 	type JsonValue,
+	type MessageData,
 	type P4Principal,
 	reportError,
 	sleep,
@@ -26,7 +27,16 @@ import {
 	type Watchable,
 } from "@earendil-works/p4/v1";
 import { type CredentialFlow, CredentialFlows, CredentialSignIns } from "./contract.server.ts";
-import { type Attempt, CredentialSignIn, type FlowChoice, type Notice, type Prompt } from "./contract.ts";
+import {
+	type Attempt,
+	type AttemptId,
+	CredentialSignIn,
+	type FlowChoice,
+	type FlowName,
+	type Notice,
+	type Prompt,
+	type PromptId,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { nameOf } from "./model-provider-store.ts";
 import { Turns } from "./turns.ts";
@@ -44,7 +54,7 @@ const KEPT_MS = 15 * 60_000;
 const REPLACE_MS = 5_000;
 
 /** A finished sign-in's credential, waiting, and the timer that drops it. */
-type Held = { readonly flow: string; readonly credential: JsonValue; readonly timer: ReturnType<typeof setTimeout> };
+type Held = { readonly flow: FlowName; readonly credential: JsonValue; readonly timer: ReturnType<typeof setTimeout> };
 
 /** Serves `CredentialSignIns` and `CredentialSignIn` on `host`. */
 export function serveCredentialSignIns(host: FacetHost<P4Principal>): void {
@@ -54,7 +64,7 @@ export function serveCredentialSignIns(host: FacetHost<P4Principal>): void {
 		(_params, self) => {
 			const flows = self.registry(CredentialFlows);
 			const attempt = self.writable<Attempt | null>(null);
-			const held = new Map<string, Held>();
+			const held = new Map<AttemptId, Held>();
 			const turns = new Turns();
 			let current: Running | undefined;
 			/** Set as the object ends, before its flows abort: nothing is shown after its state ended. */
@@ -74,12 +84,12 @@ export function serveCredentialSignIns(host: FacetHost<P4Principal>): void {
 			const show = (next: Attempt | null) => {
 				if (!closed) attempt.set(next);
 			};
-			const drop = (id: string) => {
+			const drop = (id: AttemptId) => {
 				clearTimeout(held.get(id)?.timer);
 				held.delete(id);
 				if (attempt.value?.attempt === id) show(null);
 			};
-			const keep = (id: string, flow: string, credential: JsonValue) => {
+			const keep = (id: AttemptId, flow: FlowName, credential: JsonValue) => {
 				held.set(id, { flow, credential, timer: setTimeout(() => drop(id), KEPT_MS) });
 			};
 			/** Ends the current flow, and drops the credential the person's last sign-in left waiting. */
@@ -99,7 +109,8 @@ export function serveCredentialSignIns(host: FacetHost<P4Principal>): void {
 							throw invalid("args", `providers: ${name} offers no sign-in by ${method}`);
 						}
 						await replace();
-						const running = new Running(crypto.randomUUID(), lifetime.signal);
+						// A new attempt's id, made here.
+						const running = new Running(crypto.randomUUID() as AttemptId, lifetime.signal);
 						current = running;
 						const base = { attempt: running.attempt, flow: name, method };
 						let state: Attempt = { status: "working", ...base, prompt: null, notices: [] };
@@ -128,7 +139,8 @@ export function serveCredentialSignIns(host: FacetHost<P4Principal>): void {
 								// Replaced or cancelled: nothing of it is shown any more (the next start or the cancel drops it).
 								if (why === "ended") return;
 								if (why === "failed") reportError(`providers: a sign-in of ${name} failed`, nameOf(error), ctx);
-								update({ status: "ended", ...base, message: messages.message(why), notices: state.notices });
+								const message = why === "failed" ? failedMessage(error) : messages.message(why);
+								update({ status: "ended", ...base, message, notices: state.notices });
 							} finally {
 								running.close();
 								if (current === running) current = undefined;
@@ -164,7 +176,8 @@ export function serveCredentialSignIns(host: FacetHost<P4Principal>): void {
 						return { flow: found.flow, credential: found.credential };
 					}),
 				hold: async ({ flow, credential }) => {
-					const id = crypto.randomUUID();
+					// A held credential's attempt id, made here.
+					const id = crypto.randomUUID() as AttemptId;
 					// Server code of this plugin hands a flow's credential: JSON.
 					keep(id, flow, credential as JsonValue);
 					return id;
@@ -177,8 +190,8 @@ export function serveCredentialSignIns(host: FacetHost<P4Principal>): void {
 	host.serve(
 		CredentialSignIn,
 		(_params, principal, _admitted, self) => {
-			// Admitted only for a person (`admitPerson`).
-			const person = principal.kind === "person" ? principal.id : "";
+			// Admitted only for a person (`admitPerson`): the principal is one.
+			const { person } = principal as Extract<P4Principal, { kind: "person" }>;
 			const own = self.get(CredentialSignIns, { person });
 			const flows = self.registry(CredentialFlows);
 			return {
@@ -214,7 +227,7 @@ type Ending = "ended" | "failed" | "expired" | "stopped";
 
 /** One running sign-in: its deadline, how it ends and why, and its open question. */
 class Running {
-	readonly attempt: string;
+	readonly attempt: AttemptId;
 	readonly signal: AbortSignal;
 	done: Promise<void> = Promise.resolve();
 	readonly #lifetime: AbortSignal;
@@ -224,7 +237,7 @@ class Running {
 	#ended = false;
 	#question: { readonly prompt: Prompt; readonly resolve: (value: string) => void } | undefined;
 
-	constructor(attempt: string, lifetime: AbortSignal) {
+	constructor(attempt: AttemptId, lifetime: AbortSignal) {
 		this.attempt = attempt;
 		this.#lifetime = lifetime;
 		this.signal = AbortSignal.any([lifetime, this.#controller.signal]);
@@ -269,12 +282,12 @@ class Running {
 	}
 
 	/** Answers the open question `prompt` (a select only with one of its options). */
-	answer(prompt: string, value: string): void {
+	answer(prompt: PromptId, value: string): void {
 		const question = this.#question;
-		if (question === undefined || question.prompt.id !== prompt) {
+		if (question === undefined || question.prompt.prompt !== prompt) {
 			throw invalid("args", "providers: that question is no longer asked");
 		}
-		if (question.prompt.type === "select" && !question.prompt.options.some((option) => option.id === value)) {
+		if (question.prompt.type === "select" && !question.prompt.options.some(({ option }) => option === value)) {
 			throw invalid("args", "providers: pick one of the options");
 		}
 		question.resolve(value);
@@ -292,6 +305,12 @@ class Running {
 		clearTimeout(this.#deadline);
 		this.#controller.abort();
 	}
+}
+
+/** What the person reads of a flow that failed with `error`: its own words, else that the sign-in failed. */
+function failedMessage(error: unknown): MessageData {
+	const why = error instanceof Error ? error.message.trim() : "";
+	return why === "" ? messages.message("failed") : messages.message("failedWith", why);
 }
 
 /** Runs `flow` by `method` for `running`, its questions and steps told through `reports`: its credential. */
@@ -321,21 +340,22 @@ function choices(flows: readonly CredentialFlow[]): FlowChoice[] {
 
 /** pi-ai's question as the contract carries it: an id, without its signal, absent fields left out. */
 function promptOf(input: AuthPrompt): Prompt {
-	const id = crypto.randomUUID();
+	// The question's id, made here.
+	const prompt = crypto.randomUUID() as PromptId;
 	if (input.type === "select") {
 		return {
-			id,
+			prompt,
 			type: "select",
 			message: input.message,
 			options: input.options.map(({ id: option, label, description }) => ({
-				id: option,
+				option,
 				label,
 				...(description === undefined ? {} : { description }),
 			})),
 		};
 	}
 	return {
-		id,
+		prompt,
 		type: input.type,
 		message: input.message,
 		...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),

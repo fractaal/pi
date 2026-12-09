@@ -28,8 +28,8 @@ bytes, 87 on macOS), and whose parent is the owner's or root's and not writable 
 another is refused at the start (only that parent is checked, no ancestor above it: ERNDL-1059). Every Pi but the
 default takes a free port at its first start and keeps it (`pi.json`). `--port <n>` names the port for one start.
 
-A session that names no folder works in `~/p4-work/<Pi's id>/<session id>`, outside the data directory; each Pi on the
-machine has its own folder there.
+A session that names no folder works in This device's home folder: the server user's home (`os.homedir()`, so `$HOME`
+on POSIX systems).
 
 The command talks to its Pi's server over a socket in the data directory (`server.sock`; the directory is private),
 not over HTTP, and sends no token: the trust boundary is the OS user. Every process of the owner's user may stop or
@@ -72,25 +72,31 @@ first apply; a release records none, its code changes by an upgrade).
   locks and the command's channel (`local-socket.ts`), what p4 is (`app.ts`: its API, kinds and principals), and the
   API (`src/api/v1/`).
 - `plugins/`: everything else, one directory per plugin: `runner` (a process per session); `control` (the command's
-  `apply` and the owner's `control.plugins`); `things` (the things layer: kinds, workspaces, people and groups, ticks,
+  `apply` and the owner's `ControlPlugins`); `things` (the things layer: kinds, workspaces, people and groups, ticks,
   the World, and on the page its components, the view host and the view order); `sign-in` (sign-ins by token, never a
   cookie, and the owner link); `harness` (the agent's runtime on a session's worker: Durable with the kinds' parts);
   `sessions` (the session workspace kind and its agent thing); `transcript` (a conversation, and on the page the
-  transcript and the composer); `notes` (the model kind); `tools` (the coding tools: read, write, edit, bash);
-  `environments` (the machine interface, This device, the machine rule); `providers` (the model provider interface and
-  its kinds); `secrets` (encrypted values, startup recovery and the fixed file key custodian); `backup` (backup targets,
-  uploads, restore);
-  `layout` (the pane grid); `chrome` (the page's frame, the app switcher and the app tiles); `home` (the home app: a
+  transcript and the composer, with its parts: buttons and completions); `mentions` (mention types: `@` in the composer,
+  mentions stored in an input and expanded for the agent at send, people and agents as the first type); `notes` (the
+  model kind); `tools` (the coding tools: read, write, edit, bash, and the file tools' cards); `files` (a machine's
+  files from a session: `Files` on the server, the download and upload routes, the side pane, `FileLink`);
+  `prompt` (instructions: a text people write that reaches the agents' prompt; AGENTS.md files: `AGENTS.md` files from
+  the server's and the session's machine in the agents' prompt, by three switches, one seeded in Pi);
+  `environments` (the machine interface, This device, the machine rule, the keeper of machine connections); `providers`
+  (the model provider interface and its kinds); `secrets` (encrypted values, startup recovery and the fixed file key
+  custodian); `backup` (backup targets, uploads, restore);
+  `layout` (the pane grid); `preferences` (versioned personal values and contributed editors); `chrome` (the page's
+  frame, the app switcher and the app tiles, `/me` and personal appearance); `home` (the home app: a
   fresh Pi's home, the app tiles and the first-start cards); `host-bridge` (the page's side of the channel to the desktop
-  apps and the Radius shell, with the fixture every host's tests load, `test/fixture/`); `admin` (Super Admin, the
-  global app `admin.app`); `coding` (the coding app and its workspace kinds).
+  apps and the Radius shell, the script a page with no sign-in runs to tell its host, `signed-out.ts`, and the fixture
+  every host's tests load, `spec/fixture/`); `coding` (the coding app and its workspace kinds).
 - `test/`: tests of the base and of the whole (the topology of hosts in one process, end to end against real
   processes, the command, the release, an apply after an edit of a copy's base), their harness (`topology.ts`,
   `support.ts`, `until.ts`, `copied.ts`, `mutate.ts`: the mutation check's runner) and the tests' plugins (`test/plugins/`); a plugin's own tests sit in its
   `test/` folder.
 - `bench/`: the benches (`skeleton.ts`, `runner.ts`, `route.ts`, `apply.ts`, `things.ts`, `lists.ts`, `archive.ts`,
   `environments.ts`, `providers.ts`, `harness.ts`, `codemode.ts`, `sessions.ts`, `session-lists.ts`, `transcript.ts`,
-  `backup.ts`, `admin.ts`), their result format and readings (`bench/support/`),
+  `backup.ts`), their result format and readings (`bench/support/`),
   their plugins (`bench/plugins/`) and `npm run bench:compare`, the A/B of a base ref against this checkout
   (`bench/compare/`); their tests in `bench/test/` (`npm run test:bench`).
 
