@@ -9,6 +9,7 @@
 - Fixed `RemoteExecutionEnv` text line readers rescanning an incomplete line after every read, which made long lines take time quadratic in their length ([#12224](https://github.com/earendil-works/pi/issues/12224))
 - A terminal's background jobs no longer outlive it: when its shell exits, or the terminal is closed (`RemoteTerminal.close()`, a cancelled `pty`, a lost connection or the daemon's exit), every process of its session is killed on Linux, Android and macOS, not only the shell's process group (a shell with job control puts each background job, `sleep 60 &`, in a group of its own). Commands of `exec` and `process` are ended the same way. A program that left the session (`setsid`, a daemon) is not reached; a process id found for the session is checked again when it is signalled: held through a pidfd on Linux where `pidfd_open` works, else (macOS, Android, older kernels) checked right before the signal, which leaves a small window. A `pty` or `process` program's registration is its own: a later program that gets the same process id is never forgotten or signalled by the earlier one's late close or cleanup (`exec` commands still forget and kill by process id after they are reaped)
 - Fixed shell commands on Windows remotes running only partly, with exit code 0, under Git Bash when longer than about 8 KB or made of newline-separated words without spaces; the daemon now passes them in the `PI_BASH_COMMAND` environment variable, as `NodeExecutionEnv` does ([#12704](https://github.com/earendil-works/pi/issues/12704))
+- Fixed an `ssh` run for detection or deployment rejecting at its timeout before the killed `ssh` exited; it now settles once `ssh` is gone.
 
 ### Added
 
@@ -19,11 +20,17 @@
 - `SshTarget.identityAgent`: the agent socket keys come from (`IdentityAgent`), such as an application's own `ssh-agent`; with `identityFile` naming the public key, only that agent key is offered.
 - `SshConnectOptions.binary` may be a function of the detected remote system, so an application carrying daemons of its own picks the remote's after detection.
 - `SshTarget.controlPath`: the socket of a master connection the application keeps; the connection runs over it (`ControlMaster=no`) and needs no credentials of its own, such as a password only the application's server holds.
+- `Connection.close()` returns a promise that resolves once a start in flight stopped and every transport the connection opened is gone: a daemon started by `command` has exited, and a transport whose `close` returns a promise has settled it.
+- `command` and `transport` get an `AbortSignal` that aborts when the connection closes; `sshConnection` passes it to detection and deployment, so closing stops their `ssh`. `detectPlatform` and `deployDaemon` take an optional `signal`.
 
 ### Changed
 
 - `pi-env agent` reaches Radius with the hybrid post-quantum key exchange X25519MLKEM768 (rustls with aws-lc-rs), so recorded traffic stays safe if X25519 or P-256 is broken; a gateway without it falls back to a classical key exchange.
 - `ssh` runs with every source of host-key trust besides the application's own known-hosts file turned off and no automatic pin updates (`KnownHostsCommand none`, `VerifyHostKeyDNS no`, `UpdateHostKeys no`), whatever the `ssh` configuration says; with `identityAgent`, authentication is public keys only (no GSSAPI, host-based, PKCS#11 or keyboard methods, no keys added to the agent).
+
+### Breaking Changes
+
+- `Transport.close` returns `void | Promise<void>`: a transport whose close returns another value (such as `() => socket.end()`) needs a block body.
 
 ## [1.6.0] - 2026-11-06
 

@@ -1,13 +1,13 @@
 // The sessions plugin's web facet (target §5, §8, §20): the agent thing's page entry (its title and icon), the session
 // defaults' (title, icon, their form as the make step and the Settings part: `defaults-form.tsx`), the session workspace
-// kind's title, icon, make form (`session-make.tsx`) and the line its agent thing's Settings shows (`fixedLine`: why it
+// kind's title, icon (a new one starts on the coding app's start screen: no make form here) and the line its agent
+// thing's Settings shows (`fixedLine`: why it
 // can't be removed or moved), its line in a move's dialog (a moved session works in its new place's folder:
 // `follow-folder.ts`), the card of the agents' edit of their session, the plugin's heading in the add dialog, the
 // components of a session row's status mark, of the first-login ask, of the folder picker with the start screen's pill
-// over it and of where a session runs (their tokens, and `markOf`, are `contract.web.ts`'s, `/v1/web`), what "+ New"
-// recommends in a plain workspace (a session), and its texts.
+// over it and of where a session runs (their tokens, and `markOf`, are `contract.web.ts`'s, `/v1/web`), and its texts.
 
-import { agentTool, defineFacet, Plain, Translations } from "@earendil-works/p4/v1";
+import { agentTool, defineFacet, Translations } from "@earendil-works/p4/v1";
 import {
 	type CardCall,
 	ChatBubbleIcon,
@@ -16,7 +16,6 @@ import {
 	type Label,
 	moveOption,
 	pluginTitle,
-	Recommended,
 	SettingsIcon,
 	SmartToyIcon,
 	thingPage,
@@ -32,7 +31,6 @@ import { LocationPickerView, StartLocationPill } from "./location-picker.tsx";
 import { messages } from "./messages.ts";
 import { sessionsPlugin } from "./plugin.ts";
 import { SessionLocationView } from "./session-location.tsx";
-import { SessionMake } from "./session-make.tsx";
 import { SessionMarkView } from "./session-mark.tsx";
 
 export default defineFacet((_host, self) => {
@@ -50,9 +48,6 @@ export default defineFacet((_host, self) => {
 		title: messages.message("sessionTitle"),
 		Icon: ChatBubbleIcon,
 		fixedLine: messages.message("fixedLine"),
-		Make: SessionMake,
-		// The session's first message names it: the make step asks no name (target §9, "A session's name").
-		namedLater: true,
 	});
 	self.contribute(Components, [
 		componentOf(SessionMark, SessionMarkView),
@@ -67,8 +62,6 @@ export default defineFacet((_host, self) => {
 		describe: (call) => ({ label: editLabel(call) }),
 		summary: (count) => ({ message: messages.message("cardEditedTimes", count), count }),
 	});
-	// A Pi session, first in a plain workspace.
-	self.contribute(Recommended, [{ place: Plain, kinds: [SessionWorkspace] }]);
 	self.contribute(Translations, messages.translations);
 });
 

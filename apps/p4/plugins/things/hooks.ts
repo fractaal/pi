@@ -8,7 +8,6 @@ import type { Ctx, P4Principal, ThingId, ThingOrWorkspaceId, ViewId, WorkspaceId
 import type { OpensWith, Source } from "./contract.ts";
 import type { ThingKind } from "./kind.ts";
 import type { Requirement } from "./requires.ts";
-import type { StarterThing } from "./workspace.ts";
 
 /**
  * What `making` gets about a thing being made: its new id, the workspace it is made in, its input as the kind's `input`
@@ -150,9 +149,7 @@ export type RegisteredHooks = {
  * form draws only the kind's rows (`rows.tsx`, as its Settings part) and tells the frame, at each change, how it
  * stands (`onState`, through `useMakeState`, so a Make right after a change sends it): ready with the input (and, for
  * a workspace kind, the things the new workspace starts with) that Make sends, missing something (its line, Make
- * held), or still waiting on what it reads (Make held, no line). `blocked`: a make is out or done. A workspace kind
- * whose make names it later (`namedLater` on its page: a session) gets a frame that asks no name, the kind's title
- * sent as a stand-in.
+ * held), or still waiting on what it reads (Make held, no line). `blocked`: a make is out or done.
  */
 export type MakeProps<Input> = {
 	readonly workspace: WorkspaceId;
@@ -169,6 +166,6 @@ export type MakeProps<Input> = {
 
 /** How a make form stands (`MakeProps.onState`). */
 export type MakeState<Input> =
-	| { readonly kind: "ready"; readonly input: Input; readonly things?: readonly StarterThing[] }
+	| { readonly kind: "ready"; readonly input: Input }
 	| { readonly kind: "missing"; readonly line: string }
 	| { readonly kind: "waiting" };

@@ -85,13 +85,14 @@ export { findEnvKeys } from "@earendil-works/pi-ai/compat";
 export { type ExecutionEnv, FileError, type Result } from "@earendil-works/pi-durable/env";
 export { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 // pi-env's client, for machine kinds' connections (This device through its daemon, remote machines: an SSH host's
-// connection and its host-key trust, a Radius machine's relayed channel as a `Transport`); the daemons it starts are
-// found by `piEnvDaemons` (exported below).
+// connection and its host-key trust, a Radius machine's relayed channel as a `Transport`) and programs started there
+// with plain pipes (`openProcess`); the daemons it starts are found by `piEnvDaemons` (exported below).
 export {
 	acceptHostKey,
 	Connection,
 	forgetHostKey,
 	LocalExecutionEnv,
+	openProcess,
 	RemoteExecutionEnv,
 	type RemotePlatform,
 	type SshConnectOptions,
@@ -102,6 +103,41 @@ export {
 	type Transport,
 	type TransportEvents,
 } from "@earendil-works/pi-env";
+// pi-mcp's client, for the MCP servers Pi's server connects to (the mcp plugin): over HTTP or as a program on This
+// device, with the errors a failed connect tells apart and the revision whose tool changes need a subscription.
+export {
+	McpAuthRequiredError,
+	McpClient,
+	McpConnectionClosedError,
+	McpError,
+	McpHttpError,
+	McpInitializeRejectedError,
+	McpSessionExpiredError,
+	McpTimeoutError,
+	type McpTransport,
+	STATELESS_PROTOCOL_VERSION,
+	StdioTransport,
+	StreamableHttpTransport,
+} from "@earendil-works/pi-mcp";
+// pi-mcp's OAuth, for the MCP servers that sign in (the mcp plugin): the sign-in's two halves with the loopback address
+// the browser returns to, a server's challenge, the errors a sign-in tells apart, and the auth provider a connection
+// sends and refreshes the stored tokens with.
+export {
+	completeMcpSignIn,
+	createMcpAuthProvider,
+	listenForLoopbackSignIn,
+	type McpAuthProvider,
+	type McpClientMetadataDocuments,
+	McpOAuthAuthorizationRequiredError,
+	type McpOAuthServerStore,
+	type McpOAuthState,
+	McpSignInCancelledError,
+	type OAuthChallenge,
+	OAuthError,
+	parseWwwAuthenticate,
+	startMcpSignIn,
+	waitForLoopbackSignIn,
+} from "@earendil-works/pi-mcp/oauth";
 // `ws`'s WebSocket client, for server code whose refused upgrade must say why (Node's own WebSocket hides the response's
 // status): a Radius machine's channel.
 export { WebSocket } from "ws";
@@ -130,6 +166,12 @@ export {
 	reconnectMachine,
 } from "../../../plugins/environments/contract.server.ts";
 // The declarations of personal preferences (target §16).
+// The mcp plugin's sign-in sources: a sign-in Pi already has, which an MCP server of its plugin's reaches its fixed
+// address with (the Radius plugin's, for Radius's MCP server).
+export { type McpSignInSource, McpSignInSources } from "../../../plugins/mcp/contract.server.ts";
+// The mcp plugin's MCP server kind with its things' ids, for server code making one (the Radius plugin, Radius's MCP
+// server): here, not in `/v1`, whose providers' names its contract reads as it loads.
+export { McpServerId, McpServerKind } from "../../../plugins/mcp/contract.ts";
 export { Preferences } from "../../../plugins/preferences/contract.server.ts";
 // The providers plugin's model definitions by kind: where a model provider kind defines its models (target §7); the
 // sign-in flows, which a plugin adds a flow of its own to (`CredentialFlows`).

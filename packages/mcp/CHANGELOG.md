@@ -25,6 +25,8 @@
 
 - Fixed requests to servers that echo request IDs as strings (`"1"` for `1`) timing out instead of matching the response ([#12205](https://github.com/earendil-works/pi/issues/12205))
 - Fixed Streamable HTTP SSE events that arrive in many chunks taking time quadratic in their size, which blocked the event loop for seconds on multi-MiB tool results ([#12224](https://github.com/earendil-works/pi/issues/12224))
+- `StdioTransport` terminates the process group of a server that exited on its own, so a wrapper's server or a helper with pipes of its own no longer outlives it
+- `OAuthCallbackServer` answers 400 to a request target that is no URL instead of throwing out of its request handler
 
 ## [1.6.0] - 2026-11-06
 

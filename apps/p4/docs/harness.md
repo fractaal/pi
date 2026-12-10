@@ -221,7 +221,9 @@ with a note after it.
   (`pi.notes.notes` reads `pi__notes__notes`, the tool `pi__notes__notes__add`; scripts may also write
   `tools.pi.notes.notes.add(...)`). A part's own tools behind code mode carry their full name under the form
   (`pi__providers__model_provider__models`); direct tools keep theirs; other always-installed tools are
-  `<noun>__<verb>` ([names.md](names.md)). A name that fails the harness's checks is left out and reported once; the
+  `<noun>__<verb>` ([names.md](names.md)). The one exception: a part's tool in a namespace of its own (Durable's
+  `ToolRegistration.namespace`) is named under that namespace, which must be an MCP server's: the MCP server kind's
+  tools are named as pi names them, `mcp__<server>__<tool>` in `mcp__<server>`. A name that fails the harness's checks is left out and reported once; the
   first extension with a tool name keeps it. Many actions: one tool per verb, never a flag parameter.
 - **Ids** come from `pi__things__workspace__things`, `__workspaces` or a make's answer; each description names the
   source of every id it takes (the table above).
@@ -237,7 +239,9 @@ with a note after it.
   (`answered(value)` gives both; `HarnessTool`'s type requires the schema, not the value); `output` is the model's text.
   A text-only tool declares `str()`.
 - **Replay.** Reads set `replay: "safe"`; writes keep Durable's default (`"unsafe"`): a restart answers them
-  `interrupted` instead of running them twice.
+  `interrupted` instead of running them twice. A write whose call must outlive a restart is replay safe with its own
+  idempotency, memoized before its effect (`api.memo`): the control plugin's `pi__control__plugins__restart` memoizes
+  the server it asked, so its rerun on the next worker answers instead of restarting again (`control/worker.ts`).
 - **Checked at the call.** A kind's tool opens its thing with `getThingWith(Kind, thing, "write", ctx)`: the tick at
   the call, or the refusal with what the agents may do and the fix. A part's tool offers from `granted` and checks the
   reference again at the call.
@@ -283,11 +287,12 @@ return {
 };
 ```
 
-Test a kind's section by calling its `render` with the fields it reads (`environments/test/worker.test.ts:160-166`),
-or as the model gets it with `testHarness`'s `sections` ([testing.md](testing.md), "The part with an agent"):
+Test a kind's section by calling its `render` with the fields it reads (`rendered` in
+`environments/test/worker.test.ts`), or as the model gets it with `testHarness`'s `sections` ([testing.md](testing.md),
+"The part with an agent"):
 
 ```ts
-section.render({ conversationId: conversation as ConversationId, env } as never, context);
+section.render({ conversationId: conversation as ConversationId, env, shown } as never, context);
 ```
 
 ### Hooks while held
@@ -328,7 +333,10 @@ word errors so they say the fix (`invalid(...)`).
 
 `providers` and `env` come from the providers plugin (`plugins/providers/worker.ts`) and the environments plugin
 (`plugins/environments/worker.ts`); who chooses is in [sessions.md](sessions.md#models-and-locations). A secret's
-value never reaches the worker; a login gives it request auth, in memory, for model requests only.
+value never reaches the worker; a login gives it request auth, in memory, for model requests only. A program with
+plain pipes (a stdio MCP server) starts where the agents work through `MachineProcesses` (`/v1/worker`):
+`start(env, options, ctx)` with an environment `OpenHarness.env` just gave; the environments plugin refuses one it did
+not give and a machine that lost Work since (target §7).
 
 ### Making as the agent
 
@@ -470,32 +478,33 @@ From Durable's spec §12 (read it once before writing hooks or tasks):
 
 Paths under `apps/p4/plugins/`.
 
-- An acting kind's tools: `notes/worker.ts` (the whole file) and `sessions/tools.ts` (an Override here make, a partial
-  `edit`, a workspace make).
+- An acting kind's tools: `notes/worker.ts` (the whole file), `sessions/tools.ts` (an Override here make, a partial
+  `edit`) and `sessions/session-tools.ts` (a workspace make, the session's own read and edit).
 - A part reading a registry from an object, following a thing's state with `againWhen` and checking it again at the
-  call: `tools/worker.ts:37-61`.
-- A part with `env` and a prompt section: `environments/worker.ts:59-97`.
+  call: `tools/worker.ts` (its facet's `contribute`, `codingTool`).
+- A part with `env` and a prompt section: `environments/worker.ts` (`machinePart`, `whereSection`).
+- An always-installed extension whose tools call a server object for one call, one of them a replay-safe write that
+  outlives a restart: `control/worker.ts` (the agents' apply and restart, [developing.md](developing.md)).
 - Testing a part over real references: `environments/test/worker.test.ts` (`giving`); testing a kind's tools:
   `notes/test/worker.test.ts` (scripts through `testHarness`).
-- The part's types: `things/contract.worker.ts:118-176`.
-- Frozen harness code that shows a pattern to copy: `harness/again-when.ts:12-37`, `harness/waits.ts:14-43` (a shared wait callers can
-  leave), `harness/installed-tool.ts:22-41`, `harness/compose.ts:12-65` (registry compose with `report`),
-  `harness/worker.ts:17-25`, `harness/codemode.ts:20-47` (lazy sandbox), `harness/settings.ts:56-220` (make Durable
-  match a row), `harness/wakeups.ts:13-68`.
+- The part's types: `things/contract.worker.ts` (`HeldThing`, `HarnessTool`, `HarnessPart`).
+- Harness code that shows a pattern to copy: `harness/again-when.ts` (`againWhen`), `harness/waits.ts` (`Completion`: a
+  shared wait callers can leave), `harness/installed-tool.ts` (`installedTool`), `harness/compose.ts` (registry compose
+  with `report`), `harness/worker.ts`, `harness/codemode.ts` (`sessionCodemode`: a lazy sandbox), `harness/settings.ts`
+  (`ConversationSettings`: make Durable match a row), `harness/wakeups.ts` (`Wakeups`).
 
 ## Don't copy
 
 - The amount of state in `harness/agent-parts.ts` and `harness/runtime.ts`: read them to learn when a part is called,
   never as the shape of a part. A part looks like `againWhen`: small, one job.
-- `environments/worker.ts:100-118` (`envsByKind`): see plugins.md's Don't copy.
+- `environments/worker.ts` (`envsByKind`): see plugins.md's Don't copy.
 
 ## Planned (target-api §6, §13)
 
-- `pi__things__workspace__request` (target §13, [ERNDL-1280 Inbox: requests](https://linear.app/earendil/issue/ERNDL-1280)) and `__ask_role` ([ERNDL-1551 Agents ask for a role](https://linear.app/earendil/issue/ERNDL-1551)) in the things plugin's namespace; the agents' move is the sessions plugin's
-  `pi__sessions__session__edit` (its `location`; [ERNDL-1417 location_move, the agent's tool to move its
-  conversation](https://linear.app/earendil/issue/ERNDL-1417)).
-  Once they land, `getThingWith`'s refusal names them as its fix (today "ask a person for a role there"), one place for
-  every kind's tools.
+- `pi__things__workspace__request` (target §13, [ERNDL-1280 Inbox: requests](https://linear.app/earendil/issue/ERNDL-1280))
+  and `__ask_role` ([ERNDL-1551 Agents ask for a role](https://linear.app/earendil/issue/ERNDL-1551)) in the things
+  plugin's namespace. Once they land, `getThingWith`'s refusal names them as its fix (today "ask a person for a role
+  there"), one place for every kind's tools.
 - A sleeping worker stops ([ERNDL-1414 The waker: sleeping workers stop, the server wakes them (takes over Durable's sleeps)](https://linear.app/earendil/issue/ERNDL-1414)).
 - Subagents: [sessions.md](sessions.md).
 
