@@ -1,6 +1,6 @@
 # Things, workspaces and access: decisions
 
-The decisions behind the target API ([`target-api.md`](target-api.md)), items 1 to 235, newest last, with who decided
+The decisions behind the target API ([`target-api.md`](target-api.md)), items 1 to 238, newest last, with who decided
 and why. Later items win over earlier ones; `target-api.md` states the result and wins where an old item differs. Items
 marked RECOMMENDED or "main session, reversible" were decided without Mario and stand unless he overturns them. Items
 228 and 229 (roles, making) list the items they supersede in their own text; of those, only the newest two (225, 227)
@@ -2508,7 +2508,7 @@ builds it.
 
 ## The prompt plugin's instructions built (ERNDL-1528, 2026-12-07)
 
-225. Its default ticks, makers and people-only Edit are superseded by 228. DECIDED (Mario and Armin for no `language`;
+225. Its default ticks, makers and people-only Edit are superseded by 228, its starter Project rules by 239. DECIDED (Mario and Armin for no `language`;
      David for the rest, Mario reviews it on main; built with [ERNDL-1528 Prompt:
      instructions](https://linear.app/earendil/issue/ERNDL-1528)): **instructions are one text that people and agents
      read through one tick.** Amends the note "The prompt's language" (under "Not yet written anywhere else") and 116,
@@ -2541,11 +2541,12 @@ builds it.
 
 ## The prompt plugin's AGENTS.md files built (ERNDL-1529, 2026-12-07)
 
-227. Its makers, `stacking`, `one`, default ticks and people-only Edit are superseded by 228. DECIDED (David,
-     2026-12-07; Mario's and Armin's input on Discord for the switches and the two global files; Mario reviews it on
-     main; built with [ERNDL-1529 Prompt: AGENTS.md](https://linear.app/earendil/issue/ERNDL-1529)): **the `AGENTS.md`
-     files at the session's location reach the agent's prompt through a thing from above with three switches.** Builds
-     14's "AGENTS.md from the location".
+227. Its makers, `stacking`, `one`, default ticks and people-only Edit are superseded by 228, its "no `CLAUDE.md`" by
+     238. DECIDED (David, 2026-12-07; Mario's and Armin's input on Discord for the switches and the two global files;
+     Mario reviews it on main; built with
+     [ERNDL-1529 Prompt: AGENTS.md](https://linear.app/earendil/issue/ERNDL-1529)): **the `AGENTS.md` files at the
+     session's location reach the agent's prompt through a thing from above with three switches.** Builds 14's
+     "AGENTS.md from the location".
      - **A thing, not always on (14):** `pi.prompt.agents-files` ("AGENTS.md files", `AgentsFilesKind`), the prompt
        plugin's (`plugins/prompt`). The plugin's `one`, fixed in Pi (Mario: hidden or overridden in nested workspaces);
        not removable: off is a switch, or the agents' Read unticked, in Pi or below.
@@ -2668,7 +2669,8 @@ builds it.
      - **No migrations** (Mario, 2026-12-06: "too big of a change"): the access tables change in place; the landing
        deploys with fresh data.
 
-229. DECIDED (Mario, 2026-12-05 to 07; ERNDL-1503; target §3, §8, §18, §19, §21): **making.**
+229. Its starter things on the make request are superseded by 240. DECIDED (Mario, 2026-12-05 to 07; ERNDL-1503;
+     target §3, §8, §18, §19, §21): **making.**
      - **Who may make:** `make: { atLeast, for? }` on the kind (people and agents with that rung at the place, or one
        rung each, `{ people, agents }`; `for: "people"`: a person signs in, an agent asks with
        `pi__things__workspace__request`, planned with ERNDL-1280); no `make`: only its plugin makes it. Replaces Make
@@ -2821,7 +2823,11 @@ builds it.
      left (the automated sources' rule), their sign-ins ended; a link's people (`LinkRow.people`) list those it made too,
      each saying whether such a revoke removes them (`goes`). Rejected: "the link's people made by its maker" (removes
      someone who existed before); a new stored column (a version bump for the same result). Persons made before keep
-     their maker as `madeBy`: All people removes them.
+     their maker as `madeBy`: All people removes them. **Only a live place keeps a person** (Mario, 2026-12-09, after a
+     review found the preview and the removal disagreeing): the cleanup counts a role only at a live place, as the
+     links' `goes` reads the World's live rows; a role at an archived place goes with the person, and restoring the place
+     brings it back without them. Rejected: the preview reading archived roles from the store (a second, asynchronous
+     read of what the World doesn't keep), and caching the roles table twice (Chord allows one cache per table).
 
 ## What the agents see where they are (ERNDL-1596, 2026-12-08)
 
@@ -2885,3 +2891,87 @@ builds it.
      - **Data:** nothing new stored; a switch row keeps its shape, only what a hidden one of an `override` kind means
        changed, computed when the store opens (no such row could be written before: the refusal held for every
        caller), so no version bump.
+
+## The agents apply and restart (2026-12-09)
+
+236. DECIDED (Mario, 2026-12-09: "we need an agent tool to apply changes/restart server, no? so I can have a session
+     in p4, tell the agent to change shit, and apply it when done"; target §6, "The control plugin's tools"; §21):
+     **a session's agents apply plugin edits and restart the server through tools.**
+     - **The tools:** `pi__control__plugins__apply({})` (the base's one apply path, as `p4 apply`: the plugins it
+       changed and the apply's record) and `pi__control__plugins__restart({})` (supervised servers only), behind code
+       mode, always installed.
+     - **Who may:** the session's agents while they hold Work on This device, the server's machine, asked at each
+       call: the power of a shell there, where `p4 apply` and `p4 restart` run. No person's approval per call (an
+       owner's turn was p3's rule): an agent with Work on that machine has a shell there already. Rejected: admitting
+       the session's worker on the owner's `pi.control.plugins` (it streams the whole plugin view, admitted per
+       principal, not per call); a separate object, `pi.control.agent-plugins { session }`, plugin-internal, answers
+       the tools.
+     - **The restart's run goes on after it:** the restart's call answers only after the restart. It waits for its
+       worker's end (the server's close stops it) and, replay safe, runs again on the next worker, where a server
+       started later than the one it memoized before asking means the restart happened: it answers without asking
+       again. Rejected: answering at once (the run went on into the closing server: its next model request failed on
+       the closed link, the run ended there).
+     - **Known limit, the owner's too:** an apply that reloads the control plugin's own server code replaces the object
+       the call waits on; past the old object's drain the answer is lost. A rollout that already started goes on, an
+       apply still queued behind it is cancelled, and the call can't tell which was its own: the tool says only that,
+       as no failure (`{ kind: "replaced" }`: check the Plugins page for the latest record and pending changes).
+       Rejected: retrying the apply, or taking the last record as this call's (another apply's may be it).
+
+## A hung base recording holds no apply (ERNDL-1668, 2026-12-09)
+
+237. DECIDED (main session, reversible; Mario: "fix 1668"; target §2): **each base's recording has a deadline of 3
+     minutes; past it the base is not compared and the apply rolls out.**
+     - **Problem:** before its rollout an apply waits for the bases' comparison: the page's base build, then each Node
+       base's scan in Chord's base child. Neither had a deadline of its own, so one hung scan or build held every later
+       apply in "comparing the bases" until a restart.
+     - **Options:** (a) a deadline on each scan and on the page's build, a late one not compared with why and tried
+       again at the next apply; (b) the apply goes on without the comparison after a bound, saying the bases weren't
+       compared. (b) keeps a hung child alive and loses what (a) keeps: the bases that did record are still compared.
+     - **Taken (a).** A scan's deadline ends its context: Chord kills the base child, the base is kept failed ("the
+       scan took longer than 180 s", told only by the deadline's own rejection: a recording that failed after its scan
+       answered keeps its error) and scanned again at the next apply. The page's build is the web surface's one build,
+       which p4 does not end (no Chord change): past its deadline, counted once, every apply stops waiting for it,
+       answers it not compared (reported once) and the scans start; the apply's page step fails its host without
+       waiting for that build (Chord's step would wait for it, holding every apply queued behind), so its plugins stay
+       dirty and an apply after the build publishes them; the build's record is added when it ends, and the next apply
+       compares it.
+     - **From the recording's start:** the page's deadline counts from when the recording starts (the first apply, or
+       the owner holding the plugins view), not from the build's start: a page request may begin the build earlier
+       inside Chord's web surface, which tells no one when. Knowing it would take a Chord change; the cost is that the
+       first apply after such a request waits a full deadline, though the build began earlier.
+     - **The number:** measured on an idle machine about 0.4 s for the page's build and each scan; under the gates'
+       load the worst seen was 50 s. Three minutes is well above that; a hang holds an apply at most two deadlines
+       (the page's, then the scans behind it).
+
+## CLAUDE.md where no AGENTS.md is (ERNDL-1629, 2026-12-09)
+
+238. DECIDED (David, ERNDL-1629; amends 227's names): **a folder's file is the first of pi's five names;
+     `CLAUDE.md` where no `AGENTS.md` is.** In the global folder and in every folder of the walk alike, the first that
+     reads of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`, as pi's
+     `loadContextFileFromDir` takes them. Why: a project with only a `CLAUDE.md` gets its instructions in p4 as in pi.
+     The loads watch every one of the names, so a `CLAUDE.md` created or edited reaches the next request.
+
+## A project makes only its Session defaults (2026-12-09)
+
+239. DECIDED (Mario, 2026-12-09: "project workspaces should not create an instruction thing by default, just session
+     defaults"; supersedes 225's "Starter things"): **a new project comes with its Session defaults alone**, fixed, made
+     in its own make commit; no empty "Project rules". Instructions at a project are made by people in its Settings
+     (+ New here) like anywhere else. Why: an empty instructions thing in every project is clutter nobody asked for.
+     A workspace kind's `making` still names starter things (`fixed: false`) where a kind wants them (205).
+
+## No plain workspace kind (2026-12-09)
+
+240. DECIDED (Mario, 2026-12-09: "we should remove the plain workspace"; supersedes 229's starter things on the make
+     request): **the things layer declares no workspace kind but Pi.** `pi.things.plain` goes with its make form, its
+     agents' make tool and its recommendations; `/v1` no longer exports `Plain`. Pi, projects and sessions are the
+     built-in workspace kinds; a plugin that wants a place to hold things declares its own workspace kind (target §8).
+     - **No starter things on a make request:** `makeWorkspace` takes no `things` and `StarterThing` goes (its one user
+       was the plain workspace's "Start with"); what a workspace starts with is its kind's `making`'s (195, 205). The
+       `Workspace` contract and the store's object move to their next versions.
+     - **Workspaces of a removed kind stay:** no migration; they are answered as a workspace kind no plugin registers
+       (readable with everything in them, no new workspaces below, not moved; target §8), as an uninstalled thing
+       kind's things are (184).
+     - **The backup's "new Pi"** is one with no session anywhere: a workspace of another kind leaves it new.
+     - **Tests** use the test kinds instead: tests on an in-process host the area (`test.area`,
+       `plugins/things/test/kinds.ts`), tests on a real server the places test plugin (`test/plugins/places`, with a
+       make form and a make tool).

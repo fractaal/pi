@@ -34,6 +34,11 @@ registration](https://linear.app/earendil/issue/ERNDL-1539) (`notes.notes` to `@
 package.json)](https://linear.app/earendil/issue/ERNDL-1542) (to `pi.notes.notes`; [target-api.md](target-api.md) §2
 "Names", §23). Since then every stored change bumps its version again.
 
+Removing a kind (a thing kind or a workspace kind) migrates nothing: its rows keep its name, and the things layer
+answers them as a kind no plugin registers, the same as when its plugin is uninstalled. Its things stay as unavailable
+rows (target-api §7, "An uninstalled kind"); its workspaces stay readable with everything in them, hold no new
+workspaces and don't move (§8, "The built-in workspace kinds"). A plugin registering the kind again brings it all back.
+
 ## A table: `evolveTable`
 
 ```ts
@@ -61,7 +66,8 @@ The edits, in the order the editor's types enforce (`packages/chord/src/store/ta
 
 - One `evolveTable` per version. Keep every version in code and never change a shipped step: a store or backup of any
   older version replays them all.
-- A key column can only be renamed; a different key is a new table: plan it on the issue.
+- A key column can only be renamed; a different key is a new table whose rows code of your own moves: a design
+  question, settled before building.
 - Runnable: `packages/chord/test/examples/22-migrations.ts` (rename, add, `rows`, drop, index over two deployments).
 
 ## A `json` column or a document

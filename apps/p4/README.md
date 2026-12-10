@@ -2,8 +2,7 @@
 
 One Pi per person: a server on your machine with a worker per session, and the command `p4` that runs it, built on
 Chord and Durable, to the target API (`docs/target-api.md`). This is its base (the server, the session workers, the
-command, the API plugins import) and its built-in plugins (`plugins/`, below). Further kinds and apps come with their
-own items. Node 26.3.1 or newer; the page needs a browser with the Navigation API (Chrome 102,
+command, the API plugins import) and its built-in plugins (`plugins/`, below). Further kinds and apps are plugins too. Node 26.3.1 or newer; the page needs a browser with the Navigation API (Chrome 102,
 Safari 26.2, Firefox 147 or newer), and says so in one without it.
 
 ## The command
@@ -41,7 +40,8 @@ A stop that has to kill a server that does not stop kills the session workers it
 answer at all names none: its workers end once it is gone, unless they are stuck too.
 
 The background server runs under a supervisor that starts it again after a crash (a server whose store failed exits
-with an error for that); what it prints is in `<data directory>/logs/server.log`.
+with an error for that), and at once when the server asks for a restart (the owner's Restart on the Plugins page);
+what it prints is in `<data directory>/logs/server.log`.
 
 ## Session workers
 
@@ -66,7 +66,8 @@ first apply; a release records none, its code changes by an upgrade).
 
 ## In the repository
 
-- `docs/`: start at `docs/README.md`.
+- `docs/`: start at `docs/README.md`; how we work, `docs/process.md`; developing p4 from a Pi that runs from your
+  checkout and changes it, `docs/developing.md`.
 - `src/`: base code (a restart changes it), only what must exist before plugins load: the process entries (`bin.ts`,
   `server.ts`, `worker.ts`, `supervisor.ts`), the Pis and their data directories (`files.ts`), the sockets that are the
   locks and the command's channel (`local-socket.ts`), what p4 is (`app.ts`: its API, kinds and principals), and the
@@ -82,14 +83,22 @@ first apply; a release records none, its code changes by an upgrade).
   files from a session: `Files` on the server, the download and upload routes, the side pane, `FileLink`);
   `prompt` (instructions: a text people write that reaches the agents' prompt; AGENTS.md files: `AGENTS.md` files from
   the server's and the session's machine in the agents' prompt, by three switches, one seeded in Pi);
-  `environments` (the machine interface, This device, the machine rule, the keeper of machine connections); `providers`
-  (the model provider interface and its kinds); `secrets` (encrypted values, startup recovery and the fixed file key
+  `environments` (the machine interface, This device, the machine rule, the keeper of machine connections); `ssh` (the
+  SSH host machine kind: its connections, keys, the owners' ssh aliases); `mcp` (the MCP server kind: a Model Context
+  Protocol server Pi's server connects to over HTTP or as a program on This device, its status and tools, an HTTP
+  server's OAuth sign-in kept in Secrets, its tools in the agents' code mode); `radius`
+  (the Pi's one Radius sign-in on the Radius thing in Pi, `RadiusAccess`; the Radius machines, synced from the owner's
+  machines at Radius; the Radius model provider and Radius's MCP server, each kept in Pi while signed in unless
+  switched off); `providers`
+  (the model provider interface and its kinds); `login-import` (the owner's model logins found on the server's machine,
+  taken over as sign-ins); `secrets` (encrypted values, startup recovery and the fixed file key
   custodian); `backup` (backup targets, uploads, restore);
   `layout` (the pane grid); `preferences` (versioned personal values and contributed editors); `chrome` (the page's
-  frame, the app switcher and the app tiles, `/me` and personal appearance); `home` (the home app: a
+  frame, the app switcher and the app tiles, `/me`, personal appearance and language); `home` (the home app: a
   fresh Pi's home, the app tiles and the first-start cards); `host-bridge` (the page's side of the channel to the desktop
   apps and the Radius shell, the script a page with no sign-in runs to tell its host, `signed-out.ts`, and the fixture
-  every host's tests load, `spec/fixture/`); `coding` (the coding app and its workspace kinds).
+  every host's tests load, `spec/fixture/`); `coding` (the coding app and its workspace kinds);
+  `translations-de` (German catalogs for the built-in plugins).
 - `test/`: tests of the base and of the whole (the topology of hosts in one process, end to end against real
   processes, the command, the release, an apply after an edit of a copy's base), their harness (`topology.ts`,
   `support.ts`, `until.ts`, `copied.ts`, `mutate.ts`: the mutation check's runner) and the tests' plugins (`test/plugins/`); a plugin's own tests sit in its
@@ -100,8 +109,13 @@ first apply; a release records none, its code changes by an upgrade).
   their plugins (`bench/plugins/`) and `npm run bench:compare`, the A/B of a base ref against this checkout
   (`bench/compare/`); their tests in `bench/test/` (`npm run test:bench`).
 
+German is offered automatically in the language preference by the built-in `translations-de` plugin. Its web facet
+contributes catalogs for other plugins to `Translations`, leaving their English catalogs untouched.
+`npm run check:translations` lists untranslated German keys in the built-in catalogs.
+
 From this directory, with Node 26.3.1 or newer: `npm run check`, `npm test`, `npm run bench:compare`
 (`docs/testing.md`); `node --conditions=source --disable-warning=ExperimentalWarning src/bin.ts
-server --dir <path>` runs the server from source. A local release
+start --pi <name>` runs a Pi from source under its supervisor (`server` in the foreground), the loop of
+`docs/developing.md`. A local release
 (p4 built, packed and installed outside the repository as it would ship, then tested): from the repository root,
 `npm run release:p4:local -- --out /tmp/p4-release --force [--bench]`; the command is then `/tmp/p4-release/p4`.

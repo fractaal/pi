@@ -49,8 +49,8 @@ until the first call, so it never flashes, then shows or hides it as the app say
 forgotten. While the page's first address loads, no chrome draws for anyone (what draws it isn't known yet). The lab says `useChrome(editor && !viewAsChild)`: its child gets the robot alone, its parent the chrome and
 the switcher out.
 
-An install's default home app (`DefaultApp`) that is no longer registered, its plugin removed (an owner's earlier pick
-of the removed admin app), is passed over: home draws the first listed app (`pickHomeApp`); nothing to migrate.
+An install's default home app (`DefaultApp`) that is no longer registered (its plugin removed) is passed over: home
+draws the first listed app (`pickHomeApp`); nothing to migrate.
 
 An app id is made by `<plugin>Plugin.app(name)` (`pi.coding.app`); a
 duplicate id is reported and stays with the first plugin by name (`things/apps.ts`; no registration checks whose
@@ -180,20 +180,20 @@ the things layer's rule set, `overrideStateOf` and `onePerPlaceStateOf` (`/v1/we
 2. **Write only at the level.** A thing from above shows its Settings part read-only (`ThingPart`'s `readOnly`).
    Change here (Override here) is `<AddThing workspace={level} start={{ kind, overrides }} />`: the kind's make form
    starts from the one in effect it overrides (`MakeProps.overrides`; never a hidden one: Make one here starts from the
-   kind's defaults). Use the one above again (here, not fixed, Move) confirms whose apply after, then
+   kind's defaults). Use the inherited one again (here, not fixed, Move) confirms whose apply after, then
    `removeThing({ thing })` deletes the one confirmed.
-3. **A kind in `makes` with none applying is still listed,** so Make one here stays offered; the hidden ones from above
-   get Show; a shown one from above gets Hide too, which hides its kind from above at the level and below.
+3. **A kind in `makes` with none applying is still listed,** so Make one here stays offered; the disabled ones from above
+   get Enable; a shown one from above gets Disable here too, which disables its kind from above at the level and below.
 4. **Things from above get Hide switches:** the listing's rows from above (bare rows too), `hideThing`.
 5. **Each control needs its tick** (`withTicks`, `mayMake`): nothing is offered and then refused; without it a section
    is read only, never hidden.
 6. **A place opens with an app** where its Manage's Opens with names one (`{ kind: "app", app }`): the app draws the
    place and everything below it ("Which app draws").
 
-**Careful in a quiet place.** Where "Show things from above" is off (`showsThings: false`), the ones from above are
+**Careful in a quiet place.** Where "Inherit things" is off (`showsThings: false`), the ones from above are
 hidden, and "Make one here" starts from the kind's defaults, never from a hidden one above. For coding tools that is
-every tool on, bash included, even where Pi's have bash off. To start from the one above, Show it first (Show under
-Hidden here); it then applies, and Override here starts from it.
+every tool on, bash included, even where Pi's have bash off. To start from the one above, Enable it first (Enable under
+Disabled here); it then applies, and Override here starts from it.
 
 **The coding app's settings are extended through kinds, not sections.** A plugin's setting is a thing kind with a
 Settings part: it shows on a place's face like any other (recipes.md, "I want my plugin's settings on a place's
@@ -318,8 +318,7 @@ Addresses built from an id and frames not keyed by their target: [page.md "Footg
 
 ## Don't copy
 
-- Internals imported by path: [page.md "Don't copy"](page.md#dont-copy). One more in the coding app:
-  `coding/project.ts:29`.
+- Internals imported by path: [page.md "Don't copy"](page.md#dont-copy) (both in the coding app).
 
 ## Where to read next
 
