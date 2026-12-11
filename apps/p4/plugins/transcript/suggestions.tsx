@@ -1,8 +1,10 @@
 // The composer's completions (target §18, "Completions"): every `suggestions` entry of `ComposerParts`, matched with
 // one `useSuggestionMatch` over every contributed trigger (Elanor allows one list per root); the entries of the typed
 // trigger's character merge into one list (a conflicting entry was left out where the registry composes,
-// `composer-parts.ts`). A mentions entry renders the `Source` of every mention type it completes (purpose `insert`), a
-// plain one its own; each source reports per query. A report for another query than the current one (a late answer)
+// `composer-parts.ts`). A mentions entry renders the `Source` of every mention type it completes (purpose `insert`)
+// once per place the completions look in (`scopes`: the composer's own first, then those its chips add,
+// `chip-scopes.ts`), an item two places found shown once (by its key); a plain entry renders its own once; each source
+// reports per query. A report for another query than the current one (a late answer)
 // or from a source no longer rendered (one from before a reload) is obsolete and dropped. The list answers the current
 // query once every source has reported for it (a server source reports `done: false` at once), and keeps the last list
 // (stale) until then. Groups come in a
@@ -14,10 +16,12 @@
 // says neither: without items the list closes, so the words typed after a trigger not picked from keep no list open. A pick inserts a mention chip, or a plain completion's text.
 // A pick, Escape or a click outside closes the trigger and unmounts its sources (a running search is cancelled); a pick
 // that continues the query (`SourceItem.continueWith`: a folder descended into) replaces the typed query with its text
-// and keeps the list open on it, no chip inserted.
+// and keeps the list open on it, no chip inserted. A mention left as text becomes its chip once a space is typed after
+// it: when exactly one mention item reported for the text before the space is named by it (its label, `@Leo`, or its
+// `typed` text, `@../notes/`), and no item goes on past the space (`@Anna` stays text while "Anna Smith" is reported).
 
 import { Composer, type ComposerSuggestionMatch, type ComposerSuggestionTrigger } from "@earendil-works/elanor-react";
-import type { JsonValue, MentionTypeName, MentionWhere, TableItem } from "@earendil-works/p4/v1";
+import type { JsonValue, MentionScope, MentionTypeName, MentionWhere, TableItem } from "@earendil-works/p4/v1";
 import {
 	byRank,
 	type Found,
@@ -28,7 +32,7 @@ import {
 	useNarrowViewport,
 	useRegistry,
 } from "@earendil-works/p4/v1/web";
-import { type ComponentType, memo, useCallback, useMemo, useReducer, useState } from "react";
+import { type ComponentType, memo, useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import type { MessageChip } from "./chips.tsx";
 import styles from "./composer.module.css";
 import { type ComposerPart, ComposerParts, type TextItem, type TextSourceProps } from "./contract.web.ts";
@@ -43,8 +47,11 @@ const PER_GROUP = { desktop: 5, phone: 3 } as const;
 /** How many items a group answering a path's step shows (`Found.step`: a folder's entries): on a desktop, a phone. */
 const PER_STEP = { desktop: 12, phone: 6 } as const;
 
-/** The composer's completions, where the composer writes; renders inside a `Composer.Root`. */
-export function MessageSuggestions(props: { readonly where: MentionWhere }) {
+/**
+ * The composer's completions, where the composer writes, each mention source rendered once per place it looks in
+ * (`scopes`, the composer's own first); renders inside a `Composer.Root`.
+ */
+export function MessageSuggestions(props: { readonly where: MentionWhere; readonly scopes: readonly MentionScope[] }) {
 	const parts = useRegistry(ComposerParts);
 	const entries = useMemo(() => suggestionParts(parts), [parts]);
 	const match = Composer.useSuggestionMatch(entries.triggers);
@@ -58,6 +65,7 @@ export function MessageSuggestions(props: { readonly where: MentionWhere }) {
 			match={match}
 			onClosed={setClosed}
 			parts={entries.byCharacter.get(match.character) ?? NO_PARTS}
+			scopes={props.scopes}
 			where={props.where}
 		/>
 	) : null;
@@ -98,9 +106,15 @@ type Group = {
 	readonly sources: readonly Source[];
 };
 
-/** A source a group renders, by key. */
+/** A source a group renders, by key: a mention type's in one place (`scope`, the composer's own if `base`). */
 type Source =
-	| { readonly kind: "mention"; readonly key: string; readonly entry: MentionTypeEntry }
+	| {
+			readonly kind: "mention";
+			readonly key: string;
+			readonly entry: MentionTypeEntry;
+			readonly scope: MentionScope;
+			readonly base: boolean;
+	  }
 	| { readonly kind: "text"; readonly key: string; readonly Source: ComponentType<TextSourceProps> };
 
 /** An item of the list: a mention to insert as a chip, or a plain completion's text. */
@@ -116,6 +130,8 @@ type Item =
 			readonly score: number;
 			/** The query a pick continues with instead of inserting the chip (`SourceItem.continueWith`). */
 			readonly continueWith?: string | undefined;
+			/** The text after the trigger that names it, where that is not its label (`SourceItem.typed`). */
+			readonly typed?: string | undefined;
 	  }
 	| {
 			readonly kind: "text";
@@ -145,15 +161,26 @@ function Matching(props: {
 	readonly match: ComposerSuggestionMatch;
 	readonly parts: readonly TableItem<SuggestionPart>[];
 	readonly where: MentionWhere;
+	readonly scopes: readonly MentionScope[];
 	readonly onClosed: (at: number) => void;
 }) {
 	const text = useMessageText();
 	const narrow = useNarrowViewport();
 	const types = useRegistry(MentionTypes);
-	const { match, parts, where, onClosed } = props;
-	const groups = useMemo(() => groupsOf(parts, types, text), [parts, types, text]);
+	const { match, parts, where, scopes, onClosed } = props;
+	const groups = useMemo(() => groupsOf(parts, types, text, scopes), [parts, types, text, scopes]);
 	const limits = narrow ? PHONE_LIMITS : DESKTOP_LIMITS;
 	const list = useSuggestionList(match, groups, limits);
+	const { insert } = Composer.useActions<MessageChip>();
+	const named = namedBy(match.query, list.reports);
+	const { start, end } = match.range;
+	useEffect(() => {
+		if (named === undefined) return;
+		const { label, type, subject } = named;
+		const chip: MessageChip = { kind: "mention", id: crypto.randomUUID(), label, type, subject };
+		// The trigger, the text that names it and the space typed after them: the chip and the space, the caret after it.
+		insert([chip, " "], { at: { start, end }, reason: "imperative-action" });
+	}, [named, start, end, insert]);
 	return (
 		<>
 			{list.sources.map((source) => (
@@ -226,7 +253,32 @@ function useSuggestionList(match: ComposerSuggestionMatch, groups: readonly Grou
 	const error = sources
 		.map((source) => state.reports.get(source.key))
 		.find((reported) => reported?.query === match.query && reported.error !== undefined)?.error;
-	return { sources, reporterOf, shown: state.shown, done, error };
+	return { sources, reporterOf, reports: state.reports, shown: state.shown, done, error };
+}
+
+/** A mention item of the list. */
+type MentionItem = Extract<Item, { readonly kind: "mention" }>;
+
+/**
+ * The mention item `query` names once a space was typed after its text: the one item reported for the text before the
+ * space whose label or `typed` text it is, unless another reported item goes on past the space; else `undefined`.
+ */
+function namedBy(query: string, reports: ReadonlyMap<string, Reported>): MentionItem | undefined {
+	if (!query.endsWith(" ")) return undefined;
+	const typed = query.slice(0, -1);
+	if (typed === "" || typed.endsWith(" ")) return undefined;
+	let named: MentionItem | undefined;
+	for (const reported of reports.values()) {
+		if (reported.query !== typed) continue;
+		for (const item of reported.items) {
+			if (item.label.startsWith(`${typed} `)) return undefined;
+			if (item.kind !== "mention" || (item.label !== typed && item.typed !== typed)) continue;
+			// The same item found in two places names one mention.
+			if (named !== undefined && named.key !== item.key) return undefined;
+			named = item;
+		}
+	}
+	return named;
 }
 
 /**
@@ -321,10 +373,7 @@ function listOf(
 			return reported?.query === match.query ? [reported] : [];
 		});
 		const limit = answered.some(({ step }) => step === true) ? limits.step : limits.group;
-		const items = answered
-			.flatMap((reported) => reported.items)
-			.sort(byRank)
-			.slice(0, limit);
+		const items = onceEach(answered.flatMap((reported) => reported.items).sort(byRank)).slice(0, limit);
 		if (items.length === 0) continue;
 		lists.set(group.key, { key: group.key, title: group.title, items });
 		if (!keys.includes(group.key)) keys.push(group.key);
@@ -339,15 +388,29 @@ function listOf(
 	};
 }
 
+/** `items` with an item two places found kept once, the first (the best ranked: `items` come sorted). */
+function onceEach(items: readonly Item[]): Item[] {
+	const seen = new Set<string>();
+	const once: Item[] = [];
+	for (const item of items) {
+		if (seen.has(item.key)) continue;
+		seen.add(item.key);
+		once.push(item);
+	}
+	return once;
+}
+
 /**
  * The groups of `parts`: for a mentions entry, people and agents, things here (every opted-in kind's source in one
- * group) and each other type with a source its own; for a plain entry, its own. In the fixed order: people, things,
+ * group) and each other type with a source its own, each mention source once per place in `scopes`; for a plain
+ * entry, its own. In the fixed order: people, things,
  * then the others by plugin.
  */
 function groupsOf(
 	parts: readonly TableItem<SuggestionPart>[],
 	types: ReadonlyMap<string, TableItem<MentionTypeEntry>> | undefined,
 	text: (message: MentionTypeEntry["page"]["title"]) => string,
+	scopes: readonly MentionScope[],
 ): readonly Group[] {
 	const groups = new Map<string, { key: string; title: string; rank: number; plugin: string; sources: Source[] }>();
 	const add = (key: string, rank: number, title: string, plugin: string, source: Source) => {
@@ -364,16 +427,26 @@ function groupsOf(
 		for (const { value: entry, plugin: owner } of types?.values() ?? []) {
 			if (entry.page.Source === undefined) continue;
 			if (completes.types !== "all" && !completes.types.includes(entry.type.name)) continue;
-			const source: Source = { kind: "mention", key: entry.type.name, entry };
 			const title = text(entry.page.title);
-			if (entry.group === "people") add("people", 0, title, owner, source);
-			else if (entry.group === "things") add("things", 1, title, owner, source);
-			else add(entry.type.name, 2, title, owner, source);
+			for (const [at, scope] of scopes.entries()) {
+				const key = `${entry.type.name} ${scopeKey(scope)}`;
+				const source: Source = { kind: "mention", key, entry, scope, base: at === 0 };
+				if (entry.group === "people") add("people", 0, title, owner, source);
+				else if (entry.group === "things") add("things", 1, title, owner, source);
+				else add(entry.type.name, 2, title, owner, source);
+			}
 		}
 	}
 	return [...groups.values()].sort(
 		(a, b) => a.rank - b.rank || (a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0),
 	);
+}
+
+/** A place's part of a source's key: its workspace and location, as the composer tells places apart. */
+function scopeKey({ workspace, location }: MentionScope): string {
+	// No id holds a space.
+	const at = location === undefined ? "own" : location === null ? "home" : `${location.machine} ${location.folder}`;
+	return `${workspace} ${at}`;
 }
 
 /** One source rendered while its trigger is typed: a mention type's `Source`, or a plain completion's. */
@@ -385,7 +458,16 @@ const RenderedSource = memo(function RenderedSource(props: {
 }) {
 	const { source, query, where, report } = props;
 	if (source.kind === "text") return <TextSource Source={source.Source} query={query} where={where} report={report} />;
-	return <MentionSource entry={source.entry} query={query} where={where} report={report} />;
+	return (
+		<MentionSource
+			base={source.base}
+			entry={source.entry}
+			query={query}
+			report={report}
+			scope={source.scope}
+			where={where}
+		/>
+	);
 });
 
 /** A mention type's source, its reports made list items of its type. */
@@ -393,9 +475,11 @@ function MentionSource(props: {
 	readonly entry: MentionTypeEntry;
 	readonly query: string;
 	readonly where: MentionWhere;
+	readonly scope: MentionScope;
+	readonly base: boolean;
 	readonly report: (found: Reported) => void;
 }) {
-	const { entry, query, where, report } = props;
+	const { entry, query, where, scope, base, report } = props;
 	const Source = entry.page.Source!;
 	const mapped = useCallback(
 		(found: Found<JsonValue>) =>
@@ -414,11 +498,12 @@ function MentionSource(props: {
 					Icon: item.Icon ?? entry.page.Icon,
 					score: item.score,
 					continueWith: item.continueWith,
+					typed: item.typed,
 				})),
 			}),
 		[entry, report],
 	);
-	return <Source purpose="insert" query={query} report={mapped} where={where} />;
+	return <Source base={base} purpose="insert" query={query} report={mapped} scope={scope} where={where} />;
 }
 
 /** A plain completion's source, its reports made list items. */

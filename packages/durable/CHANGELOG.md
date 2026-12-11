@@ -36,6 +36,7 @@
 - Code mode scripts can call `api(...)`: a namespace's signatures (an index of its tools when large), tools by name in any spelling (`github`, `mcp__github__get_me`, `github.get_me`), or a search (`{ query, namespace? }`), as compact TypeScript. Discovery globals are answered by pi-codemode's `discover()`, and the copy of the coding agent's ranker is gone
 - `discoveryCatalog(agent)` from `@earendil-works/pi-durable/codemode`: what `api()` answers from for an agent, so a subagent tool can start a child with the APIs its task needs (`discover(discoveryCatalog(parent), "api", namespaces)`, example 21)
 - A tool may declare its own code-mode namespace (`ToolRegistration.namespace`), over its extension's: one extension can group its tools in several namespaces, such as one per MCP server
+- Optional `FileSystem.openFileSearch` (`FileSearch`, `FileSearchOptions`, `FileSearchResult`): a fuzzy search below a directory whose walk runs in the background while queries rank what it found so far, for completion
 
 ### Fixed
 
@@ -62,6 +63,7 @@
 - Code mode scripts that write a tool's name in another case or punctuation (`tools.Bash`) call the one tool it names
 - The `codemode` section lists each namespace in one line and names the other tools scripts can call, leaving out the tools the model is offered; `inlineBudget` defaults to 0, so tool declarations come from `api()` instead of the prompt. The `codemode` tool's description is about a third as long and tells the model to look up APIs with `api()` before first use. Description and section are pi-codemode's, shared with the coding agent
 - Only the prompt sections and tools that changed are sent, in one `pi.system` entry, as the coding agent does (tools through pi-ai's `getToolStateChanges()`): a changed section keeps its place, while new sections, sections back after a removal and new or changed tools come after the others. Before, when the result would differ from the extensions' order (a section new before a shown one, a tool installed live and then a restart), preparation removed every section or tool and sent the whole prompt or tool set again (thousands of tokens kept in context, and a full prompt cache miss on providers without mid-conversation system messages). The same sections and tools in another order now send nothing. Between compactions the model may see them in the order they appeared; a compaction's baseline lists them in the extensions' order again ([ERNDL-1609](https://linear.app/earendil/issue/ERNDL-1609))
+- An untagged prompt section's (`tag: false`) key may be any non-empty text, such as a file's path; only a tagged section's key, which becomes its tag, must match `^[a-z][a-z0-9_-]*$`. An empty key is refused
 
 ## [1.6.0] - 2026-11-06
 

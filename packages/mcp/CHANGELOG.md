@@ -27,6 +27,8 @@
 - Fixed Streamable HTTP SSE events that arrive in many chunks taking time quadratic in their size, which blocked the event loop for seconds on multi-MiB tool results ([#12224](https://github.com/earendil-works/pi/issues/12224))
 - `StdioTransport` terminates the process group of a server that exited on its own, so a wrapper's server or a helper with pipes of its own no longer outlives it
 - `OAuthCallbackServer` answers 400 to a request target that is no URL instead of throwing out of its request handler
+- `StdioTransport.close()` finishes at its deadline when a process no kill reaches keeps the server's stdout or stderr open, instead of never resolving. Seen with a launcher that exits on stdin close and leaves its server running: on Windows always, on POSIX when the server left the process group ([#12749](https://github.com/earendil-works/pi/issues/12749))
+- On Windows, `StdioTransport` kills the process trees of servers still running when the host exits without closing them, as it already did with process groups on POSIX. Before, exiting ended only the direct child, so a server started through a wrapper (`cmd /c x.bat`, a `.cmd` shim) and what it started kept running ([#12749](https://github.com/earendil-works/pi/issues/12749))
 
 ## [1.6.0] - 2026-11-06
 

@@ -2,14 +2,16 @@
 // plugin: words and chips (mentions of every mention type, long pastes, quoted answers) in one field; the placing view
 // quotes into it through its handle (`ComposerHandle`). Enter sends and Shift+Enter adds a line; on a touch screen
 // Enter adds a line and only the send button sends. While the agent works and the field is empty, Stop replaces Send,
-// and Escape stops (only then: something written, even a space, keeps the run going). The draft is per person and
-// draft key (draft.ts); a reload of the plugin or the page keeps it. A send empties the field at once, so one can go on
+// and Escape stops (only then: something written, even a space, keeps the run going). The draft is per person and draft
+// key (draft.ts); a reload of the plugin or the page keeps it. A send empties the field at once, so one can go on
 // writing; a refused one comes back, chips and all, before what was written since, with the reason above the field
-// (also for a send started elsewhere: `sending`). Above the field, Elanor's notices: a state the placing view gives
-// (`state`: no model to answer, a warning without a ×), an event it gives (`notice`: a refused pick, with a ×), the
-// draft not saved, the draft's last failure. The composer's parts (`ComposerParts`): the completions at their
-// triggers (`suggestions.tsx`), buttons beside Send and in the row below (`composer-buttons.tsx`). Given `check`, it
-// marks the mentions the agent can't read (`mention-marks.ts`).
+// (also for a send started elsewhere: `sending`); a queued message taken back to edit (the transcript's Edit) comes
+// back the same way, with no reason, and the focus goes to the field. Above the field, Elanor's notices: a state the
+// placing view gives (`state`: no model to answer, a warning without a ×), an event it gives (`notice`: a refused pick,
+// with a ×), the draft not saved, the draft's last failure. The composer's parts (`ComposerParts`): the completions at
+// their triggers (`suggestions.tsx`), buttons beside Send and in the row below (`composer-buttons.tsx`). Given `check`,
+// it marks the mentions the agent can't read (`mention-marks.ts`). The completions look where the composer is and in the
+// places its chips add (`chip-scopes.ts`).
 
 import { Composer, type ComposerActions, type ComposerSubmitDetails, Notice } from "@earendil-works/elanor-react";
 import { BACKGROUND_CONTEXT, checkValue, type MentionWhere, type PersonId } from "@earendil-works/p4/v1";
@@ -26,6 +28,7 @@ import {
 	useRef,
 	useSyncExternalStore,
 } from "react";
+import { useChipScopes } from "./chip-scopes.ts";
 import {
 	ChipPlaceContext,
 	chipDeletion,
@@ -127,11 +130,13 @@ function PersonComposer(props: ComposerProps & { readonly person: PersonId }) {
 		}),
 		[],
 	);
+	// A queued message taken back to edit: the focus to the field, on a touch screen too, as the person asked to edit.
+	useEffect(() => store.onTakenBack(() => actions.current?.focus({ at: "end" })), [store]);
 	const onClose = useCallback(() => {
 		store.dismiss();
 		focusText();
 	}, [store, focusText]);
-	const { footer, where, notice, state } = props;
+	const { footer, where, notice, state, placeholder } = props;
 	const slots = props.slots ?? (where.session === undefined ? NO_SESSION_SLOTS : ALL_SLOTS);
 	const controls = slots.includes("controls");
 	const footers = slots.includes("footer");
@@ -146,16 +151,21 @@ function PersonComposer(props: ComposerProps & { readonly person: PersonId }) {
 	const field = useMemo(
 		() => (
 			<Composer.InputGroup data-composer-field="">
-				<Composer.Prompt aria-label={t("message")} data-message="" placeholder={t("placeholder")} />
+				<Composer.Prompt aria-label={t("message")} data-message="" placeholder={placeholder ?? t("placeholder")} />
 				<Composer.Controls className={styles.controls}>
 					{controls ? <ComposerButtons slot="controls" where={where} /> : null}
 					<SendOrStop stop={stoppable ? stop : undefined} />
 				</Composer.Controls>
 			</Composer.InputGroup>
 		),
-		[t, stoppable, stop, where, controls],
+		[t, stoppable, stop, where, controls, placeholder],
 	);
-	const suggestions = useMemo(() => (suggesting ? <MessageSuggestions where={where} /> : null), [where, suggesting]);
+	// The completions look in the composer's place and in the places the draft's chips add.
+	const scopes = useChipScopes(store, where, props.location);
+	const suggestions = useMemo(
+		() => (suggesting ? <MessageSuggestions scopes={scopes} where={where} /> : null),
+		[where, scopes, suggesting],
+	);
 	const marks = useMemo(() => mentionMarks(() => latest.current.props.check), []);
 	useEffect(() => marks.close, [marks]);
 	// A check that arrives or changes (the hold went live, a reload) asks again: a restored draft's chips included.

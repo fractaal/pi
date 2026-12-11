@@ -707,7 +707,9 @@ self.contribute(SessionParts, [
 ```
 
 - `header` items show before the gear, every plugin's, in plugin order. Each `side` entry gets a toggle in the header
-  and opens as a view of the session's area: beside the transcript, as a tab, or wherever the person drags it.
+  and opens as a view of the session's area: beside the transcript, as a tab, or wherever the person drags it. An
+  entry that only opens at something (the File pane, at a file) takes `opens: "open"`: no toggle; `placement`
+  `"below"` opens it the first time under the transcript, `"apart"` in a pane of its own under the views before it.
 - The token's part is `<plugin>.<short>`: the address carries the focused entry's, `~side/<part>/<piece…>`.
 - A side entry's piece is its own: declare its `RouteShape` of the token's type (as a view's), read `route.value`,
   move with `route.go` (opening a file: a Back step on a desktop) or `route.replace` (another folder). On a phone one
@@ -721,6 +723,32 @@ self.contribute(SessionParts, [
 
 See: target [§18](target-api.md#18-reusing-built-ins) (`SessionParts`), [§20](target-api.md#20-writing-an-app-the-coding-app)
 ("The session frame", "The session's area").
+
+### I want files of a type shown my way
+
+A file shows in a card (the File pane, a tool card's preview) by every viewer listing its extension. Add yours from
+your web facet with `fileViewer` (`/v1/web`); your component draws inside the card's media and reports how it stands:
+
+```tsx
+// md/web.tsx
+fileViewer(self, {
+	viewer: mdPlugin.id("rendered"), title: messages.message("rendered"), extensions: ["md", "markdown"],
+	holds: "text", // the text viewer stays a tab after yours; "bytes" leaves it out
+	Viewer: ({ file, place, onStatus }) => { /* file.text(ctx), file.url("once", ctx); onStatus({ kind: "shown" }) */ },
+});
+```
+
+- The viewers listing an extension are the card's tabs, in plugin order; the first shows at the start.
+- `onStatus`: nothing reported is loading (the card's placeholder); `{ kind: "shown" }` shows your media;
+  `{ kind: "failed", text }` says `text` in its place. Your component stays mounted through all three.
+- Read through `file`: `text(ctx)` (the text up to `Files.read`'s limit), `url(lasts, ctx)` (a download address:
+  `"once"` for a fetch, `"day"` for a player's ranged reads), `page(ctx)` (an HTML file as a sandboxed page). The page's
+  CSP is the page's: a blob URL shows in an `img`, a frame or a player; anything else a plugin's own `Http` `csp`.
+- `place` is `"pane"` (the File pane: the whole file) or `"inline"` (cut to the card's height).
+- `FilePreview { session, path }` shows a file in place by its viewers (nothing for a file only the text viewer
+  shows); `FileLink` opens it in the File pane.
+
+See: target [§18](target-api.md#18-reusing-built-ins) (`FileViewers`, `FilePreview`).
 
 ### I want another transcript or composer for every session
 
@@ -1738,7 +1766,7 @@ export async function startSession(
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { describe, it } from "node:test";
-import { AgentConversation, MAIN_CONVERSATION, until, Workspace, withTicks } from "@earendil-works/p4/v1";
+import { AgentConversation, AgentKind, idOf, ThingsList, until, Workspace, withTicks } from "@earendil-works/p4/v1";
 import type { ConversationView, EntryRecord } from "@earendil-works/p4/v1/web";
 import { within } from "../../../../test/until.ts";
 
@@ -1750,7 +1778,13 @@ describe("a session", () => {
       await share.setRole({ party: { kind: "person", person: ann.person }, role: "participant" }, ctx);
     });
     const answer = await as(ann, async (ctx) => {
-      const feed = await ctx.get(AgentConversation, { session, conversation: MAIN_CONVERSATION });
+      // The session's main conversation is its agent thing's `main` (A: the one thing of its kind living in it; once A
+      // has the session's id, ERNDL-1484, held by that id directly).
+      const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+      const [row] = (await until(things.list, (list) => list.rows.length > 0, within("A's row", ctx))).rows;
+      const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
+      const main = (await until(agent.main, (key) => key !== null, within("A's main", ctx)))!;
+      const feed = await ctx.get(AgentConversation, { session, conversation: main });
       // A random id per input: a retry with the same id is taken once.
       await withTicks(feed, "send")!.submit({ parts: ["Hi!"], requestId: randomUUID() }, ctx);
       const read = withTicks(feed, "read")!;
@@ -1807,7 +1841,8 @@ function textOf(entry: EntryRecord | undefined): string | undefined {
 ```
 
 - Wait on `view`, which follows each commit; `entries` pages back from it.
-- `MAIN_CONVERSATION` is the main conversation; subagents' keys are in the agent thing's `conversations`.
+- The main conversation is the agent thing's `main` (`useMainConversation(session)` on a page); subagents' keys are in
+  the agent thing's `conversations`.
 - On the page, `<Transcript>` and `SessionComposer` (`/v1/web`) draw and write it; don't build a transcript of your own.
 - The feed sends Durable's shapes as `unknown()`: type them with `ConversationView` and `EntryRecord` from
   `/v1/web` (an `import type` in a server test loads nothing).
@@ -2415,7 +2450,8 @@ See: target [§2, §5](target-api.md#5-a-things-page-side-thingpage); [`plugins.
 
 A tool call shows in the transcript as a card; without one of its own it gets the generic card (the tool's name and its
 first short string argument; its arguments and output when opened). A plugin gives its tools cards from its page facet
-with `toolCard`, one per tool name; the card's words come from `describe`, the activity row's from `summary`.
+with `toolCard`, one per tool name; the card's words come from `describe` (and `running` while the call runs), the
+run's line takes the same words for the call's step (its `kind` picks the icon) and `summary` for the run's summary.
 
 ```tsx
 // rc-tally/web.tsx
@@ -2515,7 +2551,9 @@ import { TallyKind } from "./contract.ts";
   model reads a snapshot and the id to read it again with your tools.
 - `expand` gets the tally opened for this call as the agents (`getThing`, as your tools open it; released when the call
   settles), the budget, and the call scope `ctx` for what you read with it. Answer `{ kind: "unavailable" }` when the
-  tick you read with is not on it: the model gets the label and `available="false"`, no id. Don't throw for it: a thrown error is reported as a bug and the model reads
+  tick you read with is not on it: the model gets the label, `available="false"` and a `reason` (yours, `{ kind:
+  "unavailable", reason }`: why, and what would let the agents read it, naming nothing they may not know; else the
+  plugin's own), no id. Don't throw for it: a thrown error is reported as a bug and the model reads
   "it could not be read".
 - Stay within `budget` (`expand`'s second argument: at most 50 KB, less when the input mentions several things, 2,000
   lines, one image) and say what you left out in `cut` ("312 more items; checklist__read gives them"); past it the
@@ -2524,7 +2562,10 @@ import { TallyKind } from "./contract.ts";
   mentionable and nothing else. A thing the agents can't open with a tick is never expanded. Don't check the sender:
   the agents read as themselves.
 - A mention type that is no thing (a file, a person) is `defineMentionType` in your contract with `mentionType` on the
-  page and `mentionExpander` on the worker (target §6, "Mentions"; §18, "Mentions on the page").
+  page and `mentionExpander` on the worker (target §6, "Mentions"; §18, "Mentions on the page"). The list renders its
+  source once per place the composer looks in (`SourceProps.scope`: the composer's own, `base`, then each a chip adds),
+  so key items by what they name; a type naming a place gives `scope`, so a chip of it widens where the others look
+  (§18, "Scopes: where a source looks").
 
 Test: `apps/p4/plugins/mentions/test/things-type.test.ts` (a kind mentionable alone, never held, its agents taken out,
 the hard rule), `apps/p4/plugins/mentions/test/worker.test.ts` (budgets, failures) and `rc-tally/test/worker.test.ts`

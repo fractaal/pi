@@ -507,7 +507,6 @@ export {
 	inputDraft,
 	inputMentions,
 	Location,
-	MAIN_CONVERSATION,
 	ModelChoice,
 	PlacedMention,
 	SentMention,
@@ -515,15 +514,18 @@ export {
 	senderText,
 	THINKING_LEVELS,
 	ThinkingLevel,
+	ToolsAllowlist,
 } from "../../../plugins/harness/contract.ts";
 // The mentions plugin's shared names (target §6, §18): a mention type's declaration, where mentions are looked for and
 // shown, a mention as the composer holds it and as a send carries it, the session worker's `Mentions` (its `check`),
-// and people and agents, the plugin's own type. After the harness's names: its contract takes `ConversationKey`.
+// and the plugin's own type, people and agents. After the harness's names: its contract takes
+// `ConversationKey`.
 export {
 	defineMentionType,
 	MENTIONS_MAX,
 	MentionAvailability,
 	MentionPart,
+	type MentionScope,
 	Mentions,
 	type MentionType,
 	MentionTypeName,
@@ -855,7 +857,6 @@ export {
 	ModelProviderInfo,
 	ModelProviderModels,
 	ModelProviderV1,
-	NewSessionModels,
 	type ProviderId,
 	ProviderRows,
 	ProviderTypeId,
@@ -894,6 +895,7 @@ export {
 	SessionWorkspace,
 	StartLocation,
 } from "../../../plugins/sessions/contract.ts";
+export { type SubagentToolsId, SubagentToolsKind } from "../../../plugins/subagents/contract.ts";
 export { type CodingToolsId, CodingToolsKind } from "../../../plugins/tools/contract.ts";
 // The transcript plugin's session view token.
 export { SessionView } from "../../../plugins/transcript/contract.ts";
