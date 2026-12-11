@@ -27,7 +27,6 @@ import {
 	INPUT_ENTRY,
 	inputMentions,
 	isChordError,
-	MAIN_CONVERSATION,
 	MENTIONS_MAX,
 	type MentionPart,
 	Mentions,
@@ -41,7 +40,7 @@ import {
 	str,
 	withTicks,
 } from "@earendil-works/p4/v1";
-import { ids } from "@earendil-works/p4/v1/testing";
+import { ids, ROOT_CONVERSATION } from "@earendil-works/p4/v1/testing";
 import {
 	type EntryRecord,
 	type ExecutionEnv,
@@ -206,7 +205,7 @@ async function send(
 ): Promise<EntryRecord> {
 	FAUX.setResponses([fauxAssistantMessage("ok")]);
 	await as(principal, async (ctx) => {
-		const feed = withTicks(await ctx.get(AgentConversation, { session, conversation: MAIN_CONVERSATION }), "send");
+		const feed = withTicks(await ctx.get(AgentConversation, { session, conversation: ROOT_CONVERSATION }), "send");
 		await feed!.submit({ parts, requestId }, ctx);
 	});
 	const harness = await w.harness(context);
@@ -271,7 +270,7 @@ describe("a send's mentions", () => {
 		texts.set("secret", "the secret text");
 		const input = await send(ann, ["see ", mention(NoteMention, { id: "secret" }, "Q3 plan")]);
 		assert.deepEqual(blocks(input).slice(2), [
-			'<mention n="1" type="test__note" label="Q3 plan" available="false"/>',
+			'<mention n="1" type="test__note" label="Q3 plan" available="false" reason="this session\'s agents may not read it; a person can give them a role where it is"/>',
 		]);
 		assert.ok(!JSON.stringify(input.model).includes("secret"), "neither its id nor its text reaches the model");
 		assert.equal(inputMentions(input)[0]?.outcome, "unavailable");
@@ -281,7 +280,7 @@ describe("a send's mentions", () => {
 		const ann = await s.n.person("Ann");
 		readable.add("n1");
 		const checked = await as(ann, async (ctx) =>
-			withTicks(await ctx.get(Mentions, { session, conversation: MAIN_CONVERSATION }), "send")!.check(
+			withTicks(await ctx.get(Mentions, { session, conversation: ROOT_CONVERSATION }), "send")!.check(
 				{ mentions: [{ type: NoteMention.name, subject: { id: "n1" } }] },
 				ctx,
 			),
@@ -380,7 +379,7 @@ describe("a send's mentions", () => {
 			);
 			assert.equal(
 				text[3],
-				'<mention n="2" type="test__throwing" label="Other" available="false"/>',
+				'<mention n="2" type="test__throwing" label="Other" available="false" reason="this session\'s agents may not read it; a person can give them a role where it is"/>',
 				"a forbidden: unavailable",
 			);
 			assert.ok(!JSON.stringify(input.model).includes("you may not"), "the error's words stay out");
@@ -519,7 +518,7 @@ describe("the composer's check", () => {
 		const ann = await s.n.person("Ann");
 		readable.add("n1");
 		const answers = await as(ann, async (ctx) =>
-			withTicks(await ctx.get(Mentions, { session, conversation: MAIN_CONVERSATION }), "send")!.check(
+			withTicks(await ctx.get(Mentions, { session, conversation: ROOT_CONVERSATION }), "send")!.check(
 				{
 					mentions: [
 						{ type: NoteMention.name, subject: { id: "n1" } },
@@ -541,13 +540,13 @@ describe("the composer's check", () => {
 		// A Viewer row on the agent thing: below its Send (Participant), Read stays.
 		await s.n.role(session, agent, { kind: "person", person: ann.person }, "viewer");
 		const granted = await as(ann, async (ctx) => [
-			...(await ctx.get(Mentions, { session, conversation: MAIN_CONVERSATION })).granted,
+			...(await ctx.get(Mentions, { session, conversation: ROOT_CONVERSATION })).granted,
 		]);
 		assert.ok(!granted.includes("check"), "Read alone gives no check");
 		for (const principal of [{ kind: "worker", session }, { kind: "server" }] as const) {
 			await assert.rejects(
 				as(principal, async (ctx) =>
-					withTicks(await ctx.get(Mentions, { session, conversation: MAIN_CONVERSATION }), "send")!.check(
+					withTicks(await ctx.get(Mentions, { session, conversation: ROOT_CONVERSATION }), "send")!.check(
 						{ mentions: [] },
 						ctx,
 					),
@@ -579,7 +578,7 @@ describe("where a mention is read", () => {
 				return env;
 			},
 		} as unknown as OpenHarness;
-		const tools = await expandAt(open, {} as SessionObjects, MAIN_CONVERSATION).tools(context);
+		const tools = await expandAt(open, {} as SessionObjects, ROOT_CONVERSATION).tools(context);
 		assert.deepEqual(reads, ["location"], "the location read once");
 		assert.deepEqual(asked, [a], "the environment of the place read");
 		assert.deepEqual(tools, { location: a, env });

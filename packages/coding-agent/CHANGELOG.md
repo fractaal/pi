@@ -65,6 +65,8 @@
 - With `codemode.mode` `on`, only declared tools that resolve to a value end their description with what a script call resolves to; tools that resolve to their text (`edit`, `write`, `grep`, ...) no longer say "resolves to a string" (about 13 tokens per tool)
 - Codemode scripts that write a tool's name in another case or punctuation (`tools.Bash`, `tools.MCP__Docs__search`) call the one tool it names, and wait for its MCP server like the exact name, instead of failing with "Did you mean"
 - `/model` and `/llama` label llama.cpp models `preset`, `models-dir`, or `hf cache`, and list loaded models first, then presets and `--models-dir` models, other downloads, the downloads a preset loads (`same repo as <preset>`), and its draft models (`draft for <preset>`). Before, `/model` listed the router's order and `/llama` sorted loaded models first, then by ID; a fuzzy `--model qwen3.8` could pick a preset's draft model. See [llama-cpp.md](docs/llama-cpp.md#manage-models) ([#12926](https://github.com/earendil-works/pi/pull/12926))
+- The system prompt now names the model it is sent to in a `model` section, which follows model switches. Without it, Qwen4 35B A3B skipped reasoning on about half of its agent turns.
+- Radius now defaults to `deepseek-v4.1-flash`; the `balanced` virtual model was retired.
 
 ### Fixed
 
@@ -203,6 +205,10 @@
 - Fixed `pi update` installing a separate project copy of a project package entry with `autoload: false` that only filters a global package, and the update check reporting updates for that unused copy ([#12714](https://github.com/earendil-works/pi/issues/12714))
 - Fixed a stdio MCP server's wrapper or helper processes outliving a server that exited on its own
 - Fixed the MCP OAuth callback server throwing on a request target that is not a URL; it answers 400
+- Fixed slow resizes and redraws of long transcripts, where width measurement of framed lines (box drawing, block elements) and other non-ASCII text such as Latin, arrows and CJK fell back to `Intl.Segmenter` on every line ([#12869](https://github.com/earendil-works/pi/issues/12869), [#12883](https://github.com/earendil-works/pi/pull/12883) by [@muyiyr](https://github.com/muyiyr))
+- Fixed `pi update` on Bun global installs resetting a launcher edited to run pi on Bun (`#!/usr/bin/env bun`) back to Node; the update now keeps the Bun shebang
+- Fixed pi hanging on exit, `/reload`, or disabling an MCP server when a stdio server's launcher exited and left a process holding its output open; closing now gives up after about 2.5 seconds ([#12749](https://github.com/earendil-works/pi/issues/12749))
+- Fixed MCP servers started through a wrapper (`cmd /c x.bat`, `npx`) and what they started being left running on Windows when pi exits without closing them, for example after a crash or a repeated SIGTERM during shutdown ([#12749](https://github.com/earendil-works/pi/issues/12749))
 
 ### Removed
 
