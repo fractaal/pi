@@ -10,8 +10,9 @@ import type { FacetSelf, WorkspaceId } from "@earendil-works/p4/v1";
 import { PersonIcon, SmartToyIcon, useMessages, usePeople } from "@earendil-works/p4/v1/web";
 import { useEffect } from "react";
 import { PartyMention, type PartySubject } from "./contract.ts";
-import { type ChipProps, registerMentionType, type SourceItem, type SourceProps } from "./contract.web.ts";
+import type { ChipProps, SourceItem, SourceProps } from "./contract.web.ts";
 import { messages } from "./messages.ts";
+import { registerMentionType } from "./own.web.ts";
 import { rankLabel, topItems } from "./rank.ts";
 
 /**
@@ -30,7 +31,7 @@ export function partyPage(self: FacetSelf): void {
 			Icon: PersonIcon,
 			Source: PartySource,
 			Chip: PartyChip,
-			open: (subject, where) =>
+			open: (subject, _label, where) =>
 				subject.kind === "person"
 					? { kind: "target", target: { kind: "person", workspace: where.workspace, person: subject.person } }
 					: undefined,

@@ -35,6 +35,8 @@
 - Added optional `rank` and `label` model fields: a provider ranks secondary entries below similar ones and labels where a model comes from; the faux provider accepts both ([#12926](https://github.com/earendil-works/pi/pull/12926))
 - Added the Google AI Ultra plan provider (`googleAiUltraProvider({ clientId, clientSecret })` from `@earendil-works/pi-ai/providers/google-ai-ultra`) on the new `google-interactions` API. It is not in `builtinProviders()`: Google approves each app's OAuth client separately, so apps must register their own; see [OAuth Providers](README.md#oauth-providers) ([#12614](https://github.com/earendil-works/pi/pull/12614))
 - Added `signedInLabel` to OAuth auth: the text shown after a successful sign-in, default `Logged in to <provider>` ([#12614](https://github.com/earendil-works/pi/pull/12614))
+- Added the `claudeCodeToolNames` option (`anthropicProvider({ claudeCodeToolNames: false })`, `anthropicMessagesApi(settings)`, or per request on `AnthropicOptions`) to send tools under their own names with an Anthropic OAuth token instead of Claude Code's (`read` instead of `Read`). Default: renamed, as before ([#13015](https://github.com/earendil-works/pi/pull/13015) by [@davidbrai](https://github.com/davidbrai))
+- Added GPT-6.3 Astra (`gpt-6.3-astra`) to the OpenAI and OpenAI Codex providers with official pricing ($8 input, $0.40 cached input, $10 cache writes, $40 output; long-context tier above 272k), tool search, additional tools, and mid-conversation effort changes. It rejects reasoning effort `none` and `minimal`, so `off` is unavailable
 
 ### Changed
 
@@ -112,6 +114,7 @@
 - Fixed `openai-codex-responses` sending `temperature`, which the ChatGPT Codex backend rejects at every reasoning effort ([#11063](https://github.com/earendil-works/pi/issues/11063))
 - Fixed Azure and Cloudflare AI Gateway OpenAI GPT-5.1 to GPT-6 models sending no reasoning effort with thinking off: they now send `none`, as on OpenAI, so thinking can be turned off and `temperature` is sent
 - Fixed the Bedrock adapter ignoring a custom `fetch` stream option; it now ends the stream with an error, since the AWS SDK sends through its own request handler ([#12746](https://github.com/earendil-works/pi/issues/12746))
+- Fixed Qwen Token Plan models with a thinking toggle (qwen3.8, DeepSeek V4, Kimi K3.1) clamping thinking level `off` to `low`, and capped thinking on toggle-only qwen3.6/qwen3.7 models with `thinking_budget` ([#12996](https://github.com/earendil-works/pi/issues/12996), [#13023](https://github.com/earendil-works/pi/pull/13023) by [@petrroll](https://github.com/petrroll))
 
 ### Removed
 

@@ -13,36 +13,32 @@
 // its place's name where it is another workspace (`fileSearch`, `FileScope`). A place with no machine to search, or
 // where the person may not use the machine, finds nothing. A folder's chip adds its folder as a place (`scope`: a
 // folder's label ends in a slash), so "@~/notes/ @todo" finds `todo.md` there. Its chip is the generic one; a click on
-// a sent one opens the File pane beside the conversation at the file (`OpenAt`'s `side`, where the session shows with
-// a side pane).
+// a sent one opens the File pane beside the conversation at the file, a folder's the Files pane at the folder
+// (`OpenAt`'s `side`, where the session shows with a side pane).
 // The paths a conversation's answers write are read where it works (`PathReader`, once per conversation: its start,
 // its machine's `Files`): a path is a file mention once the machine says it names a file or a folder (`filePathRead`);
 // until then, and outside a session, it shows as written.
 
-import {
-	type ConversationKey,
-	type FacetSelf,
-	type MachineId,
-	type MentionScope,
-	type MentionWhere,
-	type Reference,
-	type SessionId,
-	Workspace,
-} from "@earendil-works/p4/v1";
+import { type FacetSelf, type Reference, type SessionId, Workspace } from "@earendil-works/p4/v1";
+import type { MachineId } from "@earendil-works/p4/v1/environments";
+import type { ConversationKey } from "@earendil-works/p4/v1/harness";
+import type { MentionScope, MentionWhere } from "@earendil-works/p4/v1/mentions";
 import {
 	DescriptionIcon,
-	mentionType,
-	type PathReaderProps,
-	type SourceProps,
 	useHeld,
 	useHeldOutcome,
 	useLive,
-	useMentionSearch,
 	useMessages,
 	useNames,
 	useRefState,
 	useWatch,
 } from "@earendil-works/p4/v1/web";
+import {
+	mentionType,
+	type PathReaderProps,
+	type SourceProps,
+	useMentionSearch,
+} from "@earendil-works/p4/v1/web/mentions";
 import { useEffect, useMemo } from "react";
 import { Files } from "./contract.ts";
 import { FileMention, type FileSubject } from "./file-mention.ts";
@@ -52,7 +48,7 @@ import { type FileScope, fileSearch, homeLookup } from "./file-source.ts";
 import { messages } from "./messages.ts";
 import { type FilesStart, useConversationStart, useFilesStart, useHomeStart, usePlaceStart } from "./start.ts";
 
-/** Registers the `file` mention type's page side: its source, a folder chip's scope, the File pane for a click. */
+/** Registers the `file` mention type's page side: its source, a folder chip's scope, the pane a click opens. */
 export function fileMentionPage(self: FacetSelf): void {
 	mentionType(self, FileMention, {
 		title: messages.message("title"),
