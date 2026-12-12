@@ -2,13 +2,13 @@
 // session working in a folder of the case's own, phone and desktop: `@` lists the folder's files by their paths
 // relative to it; a pick is sent as a chip, which in the transcript opens the File pane beside the conversation at the
 // file (`OpenAt`'s `side`), and in the session's own view (no side pane) shows as a chip that is no button; a burst of
-// typing within the pause runs one search for the query it settles on, not one per keystroke. A path an answer wrote
-// (a code span with a line after it, a link's target, a `file://` address in the text) is a file's chip once the
-// machine has the file, and opens it in the File pane; a path naming nothing stays as written. Before any session, on
-// the coding app's start screen, `@` lists the files where the session would work (the composer's `location`);
-// a folder's chip adds its folder as a scope, in a session and on the start screen, so its files are listed too, said
-// in full (never relative to the working folder); on the start screen at Global, a workspace's chip adds the
-// workspace, so its folder's files and the models a new session there gets are listed too.
+// typing within the pause runs one search for the query it settles on, not one per keystroke. A path an answer wrote (a
+// code span with a line after it, a link's target, a `file://` address in the text) is a file's chip once the machine
+// has the file, and opens it in the File pane; a path naming nothing stays as written. Before any session, on the
+// coding app's start screen, `@` lists the files where the session would work (the composer's `location`); a folder's
+// chip adds its folder as a scope, in a session and on the start screen, so its files are listed too, said in full
+// (never relative to the working folder), and sent, opens the Files pane at the folder; on the start screen at Global,
+// a workspace's chip adds the workspace, so its folder's files and the models a new session there gets are listed too.
 // Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
@@ -17,39 +17,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import {
-	BACKGROUND_CONTEXT as context,
-	type MachineId,
-	MachineV1,
-	SessionWorkspace,
-	sessionOf,
-	ThisDevice,
-	until,
-	type WorkspaceId,
-} from "@earendil-works/p4/v1";
+import { BACKGROUND_CONTEXT as context, sessionOf, until, type WorkspaceId } from "@earendil-works/p4/v1";
+import { Project } from "@earendil-works/p4/v1/coding";
+import { type MachineId, MachineV1, ThisDevice } from "@earendil-works/p4/v1/environments";
 import { OneThing } from "@earendil-works/p4/v1/server";
+import { SessionWorkspace } from "@earendil-works/p4/v1/sessions";
 import {
 	BROWSER_SKIP,
 	DESKTOP,
 	ids,
+	owner as machineOwner,
 	type OpenedPage,
 	openPage,
 	owner,
 	PHONE,
 	TEST_MODEL_PROVIDER,
 	testModelProvider,
+	thingsStore,
 	type Viewport,
+	within,
 } from "@earendil-works/p4/v1/testing";
+import { address } from "../../../test/coding-area.ts";
+import { at, pathTo } from "../../../test/page-tools.ts";
 import { TranscriptAnswer } from "../../../test/plugins/transcript-answer/contract.ts";
-import { within } from "../../../test/until.ts";
-import { Project } from "../../coding/contract.ts";
-import { address } from "../../coding/test/area-world.ts";
-import { starterOpensWith } from "../../coding/test/starter-coding.ts";
-import { ThingsStore } from "../../things/contract.server.ts";
-import { NO_PARENT } from "../../things/tables.ts";
-import { BY } from "../../things/test/kind-server.ts";
-import { at, pathTo } from "../../things/test/test-app-page.ts";
-import { FilePane } from "../contract.web.ts";
+import { starterOpensWith } from "../../../test/starter-coding.ts";
+import { BY } from "../../../test/things/kind-server.ts";
+import { FilePane, FilesPane } from "../contract.web.ts";
 
 /** The answer writer: it appends an answer to the session's conversation. */
 const ANSWER = fileURLToPath(new URL("../../../test/plugins/transcript-answer/", import.meta.url));
@@ -108,8 +101,8 @@ async function mentionWorld(viewport: Viewport, opened: Opened = "session"): Pro
 			viewport,
 			as: (server, ctx) =>
 				server.host.root(async (rctx) => {
-					const store = await rctx.get(ThingsStore, {});
-					const pi = (await store.workspaces.children.page({ parent: NO_PARENT }, 1, ctx)).items[0]!.workspace;
+					const store = await thingsStore(server.host, rctx);
+					const pi = store.pi;
 					const one = await rctx.get(OneThing, { kind: ThisDevice.name });
 					// This device's one thing is a machine.
 					made.device = (await until(
@@ -124,7 +117,7 @@ async function mentionWorld(viewport: Viewport, opened: Opened = "session"): Pro
 					const location = { machine: made.device, folder: dir };
 					const session = sessionOf(await make(SessionWorkspace.name, project, "Deploy fix", { location }));
 					made.path = [pi, project, session];
-					const owner = (await store.machineOwner({}, ctx)).person;
+					const owner = (await machineOwner(server, ctx)).person;
 					return { kind: "person", person: owner, name: "Anna" } as const;
 				}, ctx),
 		},
@@ -294,15 +287,9 @@ describe("a folder's chip", { skip: BROWSER_SKIP }, () => {
 				const { browser } = w.page;
 				await typeIn(w, `@${w.elsewhere}/`);
 				await browser.wait(shown(`${w.elsewhere}/`));
-				// "Mention this folder", last: the up arrow wraps to it (a space after the text would make its chip too, but
-				// Elanor's query reaches only 64 characters back across a space, and a temporary folder's path is longer).
-				for (const type of ["rawKeyDown", "keyUp"])
-					await browser.call("Input.dispatchKeyEvent", {
-						type,
-						key: "ArrowUp",
-						code: "ArrowUp",
-						windowsVirtualKeyCode: 38,
-					});
+				// "Mention this folder", first after the folder's slash: Enter mentions it (a space after the text would make
+				// its chip too, but Elanor's query reaches only 64 characters back across a space, and a temporary folder's path
+				// is longer).
 				await browser.wait(
 					`document.querySelector("[data-suggestions] [data-highlighted]")?.dataset.suggestion === ${JSON.stringify(`${w.elsewhere}/`)}`,
 				);
@@ -312,6 +299,30 @@ describe("a folder's chip", { skip: BROWSER_SKIP }, () => {
 				);
 				await typeIn(w, " @zqnotes");
 				await browser.wait(shown(`${w.elsewhere}/zqnotes.md`));
+				noErrors(w);
+			} finally {
+				await w.close();
+			}
+		});
+
+	for (const look of LOOKS)
+		it(`sent, opens the Files pane at the folder, not the File pane (${look.name})`, async () => {
+			const w = await mentionWorld(look.viewport);
+			try {
+				const { browser } = w.page;
+				await typeIn(w, "see @src/");
+				await pick(w, "src/");
+				await browser.wait(
+					`document.querySelector(${JSON.stringify(`${w.field} [data-mention-type="pi.files.file"]`)})?.textContent === "@src/"`,
+				);
+				await browser.click("[data-composer-send]");
+				const chip = `[data-transcript-user] [data-mention-open="pi.files.file"]`;
+				await browser.wait(`document.querySelector(${JSON.stringify(chip)}) !== null`);
+				await browser.click(chip);
+				const folder = join(w.dir, "src");
+				const piece = ["~side", FilesPane.part, w.device, ...folder.split("/").filter(Boolean)];
+				await at(w.page, address(w.path, piece));
+				await browser.wait(`document.querySelector(${JSON.stringify(`[data-files-path="${folder}"]`)}) !== null`);
 				noErrors(w);
 			} finally {
 				await w.close();
