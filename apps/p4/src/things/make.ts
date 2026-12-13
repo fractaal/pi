@@ -22,7 +22,7 @@
 // requirements (`requires.ts`). When a `making` throws or the commit is refused, every part whose `making` started has
 // its kind's `deleted` run as the lifecycle's `pi.things.retire` job (started under the store's own context, so a
 // cancelled call still clears what it prepared); a part whose `making` never started clears nothing, and no `made`
-// runs.
+// runs. A thing server code keeps with a key comes with its derived id instead of a new one (`keyed-make.ts`).
 
 import {
 	type Ctx,
@@ -36,6 +36,7 @@ import {
 	type ThingId,
 	type ThingOrWorkspaceId,
 	type Tx,
+	uuidv7,
 	type ViewId,
 	type WorkspaceId,
 } from "@earendil-works/p4/v1";
@@ -93,6 +94,11 @@ export type MakeRequest<O extends "thing" | "workspace" = "thing" | "workspace">
 	readonly input: unknown;
 	readonly by: Source;
 	readonly caller?: Caller;
+	/**
+	 * A thing make's only (`ThingsStore.make`): the id derived from its key (`keyed-make.ts`), whose claim and wait keep
+	 * any other make of it away; none: a new one.
+	 */
+	readonly thing?: ThingId;
 };
 
 /** The kind a make is of, as the make path resolves it: a thing kind's data or a workspace kind's, and its plugin. */
@@ -137,7 +143,7 @@ export async function make<O extends "thing" | "workspace">(
 	// uninstall replaces the contribution; another plugin's reload leaves it, as `one.ts` keys).
 	const target = targetOf(store, request);
 	checkInput(target.info.input, request.input, request.kind);
-	const thing = newId(target);
+	const thing = request.thing ?? newId(target);
 	const own: Part = {
 		make: { thing, workspace: request.workspace, kind: request.kind },
 		hooks: store.hooks().get(request.kind)?.value,
@@ -247,7 +253,7 @@ export type MadeId<O extends "thing" | "workspace"> = O extends "thing" ? ThingI
 
 /** A new id of `target`'s sort: where a requested thing's or workspace's id is made. */
 function newId(target: MakeTarget): ThingOrWorkspaceId {
-	const id = crypto.randomUUID();
+	const id = uuidv7();
 	return target.kind === "workspace" ? (id as WorkspaceId) : (id as ThingId);
 }
 
@@ -342,7 +348,7 @@ async function prepareThings(
 		if (registered === undefined) throw invalid("args", `things: no kind ${kind.name} for a workspace's thing`);
 		checkInput(registered.value.input, input, kind.name);
 		// A thing the workspace is made with: its id is made here.
-		const thing = crypto.randomUUID() as ThingId;
+		const thing = uuidv7() as ThingId;
 		const part: Part = {
 			make: { thing, workspace, kind: kind.name },
 			hooks: store.hooks().get(kind.name)?.value,

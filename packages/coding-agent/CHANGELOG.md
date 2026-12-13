@@ -43,6 +43,7 @@
 - Added Google AI Ultra plan sign-in: `/login google-ai-ultra` gives Gemini 4 Hydrogen, Neon, Carbon and Gemini 3.5 Flash-Lite on the plan's monthly allowance. See [subscriptions.md](docs/subscriptions.md#google-ai-ultra-plan) ([#12614](https://github.com/earendil-works/pi/pull/12614))
 - Added GPT-6.3 Astra (`gpt-6.3-astra`) to the `openai` and `openai-codex` providers. It rejects reasoning effort `none` and `minimal`, so thinking level `off` is unavailable
 - Added `pi.registerPendingNamespace(namespace, ready)` and `pi.getPendingNamespaces()` to declare a tool namespace whose tools are still coming, named `<namespace>__<tool>`; `ready` resolves once they are registered or rejects with why they will not come. The `codemode` section lists it as connecting while none of its tools are there, and a codemode script may call its tools before they are registered, spelled in any case: the call shows as running and waits for them, a minute at most, then fails saying whether the namespace failed, is still connecting, or has no such tool. A lookup (`api()` and the others) that names a pending namespace waits for it the same way; a search across namespaces answers right away and lists the namespaces still connecting
+- Added the `markdown.showLinkUrls` setting ("Show link URLs" in `/settings`) to print link targets next to clickable links
 
 ### Changed
 
@@ -74,6 +75,7 @@
 - The one-time Pi to Radius intro no longer plays on startup.
 - Made regular-mode rendering of long transcripts faster: rows above the screen whose line did not change reuse the last frame's result. A frame of a 50,000-line transcript takes about 8 ms instead of 57 ms, and the renderer holds about 40 MB less ([#6665](https://github.com/earendil-works/pi/issues/6665), [#12991](https://github.com/earendil-works/pi/pull/12991) by [@petrroll](https://github.com/petrroll))
 - Made wrapping, truncation and overlay compositing of non-ASCII text faster by skipping `Intl.Segmenter` for characters that always stand alone, including Greek and Cyrillic ([#6665](https://github.com/earendil-works/pi/issues/6665), [#12990](https://github.com/earendil-works/pi/pull/12990) by [@petrroll](https://github.com/petrroll))
+- `@` file completion in the editor inserts selected files and folders as plain paths, without the `@` ([#12758](https://github.com/earendil-works/pi/issues/12758))
 
 ### Fixed
 
@@ -221,6 +223,11 @@
 - Fixed the cache miss notice blaming a model switch after cache warming on providers whose returned model ID differs from the configured one (e.g. GitHub Copilot `claude-opus-5.5` served as `claude-opus-5-5`) ([#13009](https://github.com/earendil-works/pi/issues/13009), [#13024](https://github.com/earendil-works/pi/pull/13024) by [@petrroll](https://github.com/petrroll))
 - Fixed the same `AGENTS.md` being added to the system prompt twice when the agent dir and an ancestor directory reach it through a symlink or, on Windows, in different casing (`PI_CODING_AGENT_DIR=C:\Temp\demo` for `C:\Temp\Demo`). Extension discovery now also loads a symlinked extension file once, and file edits now share one queue for a new file named in different casing on Windows ([#13004](https://github.com/earendil-works/pi/issues/13004), [#12534](https://github.com/earendil-works/pi/issues/12534), [#8116](https://github.com/earendil-works/pi/issues/8116), [#13027](https://github.com/earendil-works/pi/pull/13027) by [@petrroll](https://github.com/petrroll))
 - Fixed Qwen Token Plan models with a thinking toggle (qwen3.8, DeepSeek V4, Kimi K3.1) turning thinking level `off` into `low`, and capped thinking on toggle-only qwen3.6/qwen3.7 models with `thinking_budget` ([#12996](https://github.com/earendil-works/pi/issues/12996), [#13023](https://github.com/earendil-works/pi/pull/13023) by [@petrroll](https://github.com/petrroll))
+- Fixed file tools dropping a leading `@` from paths: `read` of `@types/global.d.ts` failed on `types/global.d.ts`, and `write` created a new `types/` directory. Tools now use the path as given; custom tools no longer need to strip a leading `@` ([#12758](https://github.com/earendil-works/pi/issues/12758))
+- Fixed the Mermaid Markdown transformer lexing a streaming message's whole text on every frame even when it contained no diagram: text without the word "mermaid" is returned unchanged. Streaming a 30 KB answer takes 12 to 18% less CPU ([#6665](https://github.com/earendil-works/pi/issues/6665), [#13056](https://github.com/earendil-works/pi/pull/13056) by [@petrroll](https://github.com/petrroll))
+- Fixed Markdown links to relative or absolute file paths being styled as clickable but doing nothing; existing files now open as `file://` links (resolved against the session cwd, line suffixes dropped) and other unopenable links render as plain text with their target
+- Fixed self-rendered tool rows (the `edit` tool) building their lines again on every frame, which made the whole transcript compare and copy them: an unchanged row returns the same lines ([#13060](https://github.com/earendil-works/pi/pull/13060))
+- Fixed cached colors going stale after a theme change in an editor or dialog that was hidden at the time (restored after `/settings` or a covered extension dialog), after previewing a theme that fails to load, and when the theme file changes while a `session_start` dialog is open ([#13061](https://github.com/earendil-works/pi/pull/13061))
 
 ### Removed
 

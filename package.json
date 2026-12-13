@@ -34,7 +34,7 @@
 		"eval": "npm run eval --workspace=@earendil-works/pi-evals --",
 		"profile:tui": "node scripts/profile-coding-agent-node.mjs --mode tui",
 		"profile:rpc": "node scripts/profile-coding-agent-node.mjs --mode rpc",
-		"test": "npm run test:scripts && npm run test --workspace packages --if-present",
+		"test": "node scripts/test-all.mjs",
 		"test:scripts": "node --test scripts/*.test.mjs scripts/*.test.ts",
 		"test:published": "PI_TEST_SCOPE=published ./test.sh",
 		"test:mcp-conformance": "node packages/coding-agent/test/mcp-conformance/run.ts",

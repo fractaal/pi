@@ -7,6 +7,23 @@ import { type Mutation, mutate } from "./mutate.ts";
 /** The mutations, one per rule the design names. */
 const MUTATIONS: readonly Mutation[] = [
 	{
+		rule: "useSheet's isOpen asks the coordinator at the call (ERNDL-1732, in a browser)",
+		file: "src/api/v1/web/sheet.ts",
+		find: `(id: string) => sheets.isOpen(\`\${owner}:\${id}\`), [sheets, owner]`,
+		// The keys of the render that made it: what an `ended` after Back would read.
+		replace: `(id: string) => keys.includes(\`\${owner}:\${id}\`), [keys, owner]`,
+		tests: ["test/hook-fresh.test.ts"],
+		fails: "isOpen in ended reads the outer sheet closed",
+	},
+	{
+		rule: "useSheet answers a new object when its own sheets open or close (ERNDL-1732, in a browser)",
+		file: "src/api/v1/web/sheet.ts",
+		find: "[open, close, isOpen, keys]",
+		replace: "[open, close, isOpen]",
+		tests: ["test/hook-fresh.test.ts"],
+		fails: "a memo keyed on useSheet reads its sheet open",
+	},
+	{
 		rule: "the language follower reads the person's saved preference",
 		file: "plugins/chrome/server.ts",
 		find: "([current]) => readPreferenceValue(Language, current)",
@@ -74,7 +91,7 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1331 r2: ask sends its input under a request id of its own",
 		file: "src/api/v1/testing/test-harness.ts",
-		find: "requestId: randomUUID(),",
+		find: "requestId: uuidv7(),",
 		replace: 'requestId: "ask-1",',
 		tests: ["test/test-harness.test.ts"],
 		fails: "ask's input took the other submission's place",

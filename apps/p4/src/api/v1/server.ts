@@ -5,8 +5,8 @@
 // workers holds (`SessionAccess`), the base's plugin state (applies, plugin rows, failures; read only), the token
 // helpers sign-ins use, `isJsonValue`; and the things layer's server side (target §3-§15: `thingServer`,
 // `workspaceServer` and their hooks, `Things`, `People`, `OneThing`, `ThingRecords` and `ThingCleanups`,
-// `PersonsRemoved`, `makeThing`, `callerOf`, `givesTo`, `abortWhenLost`, the owner check `OwnerAccess` and
-// `admitOwner`). Built-in plugins' server contracts are `@earendil-works/p4/v1/server/<plugin>`.
+// `PersonsRemoved`, `makeThing`, `thingIdFor`, `callerOf`, `givesTo`, `abortWhenLost`, the owner check `OwnerAccess`
+// and `admitOwner`). Built-in plugins' server contracts are `@earendil-works/p4/v1/server/<plugin>`.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -39,6 +39,9 @@ import type {
 // level, so a module whose first import is this one finds `/v1` loaded.
 import "./index.ts";
 
+// Chord's `uuidv7`, `/v1`'s: it takes the place of pi-ai's (its root is re-exported whole below), so every `/v1*` entry
+// gives the same function, one generator for the ids p4 and its plugins mint (pi-ai and Durable keep their own).
+export { uuidv7 } from "@earendil-works/chord";
 export * from "@earendil-works/chord/http";
 // Whether a value is strict JSON (finite numbers, plain objects and arrays, no cycles): stored by a JSON column as is.
 export { isJsonValue } from "@earendil-works/chord/json";
@@ -200,7 +203,7 @@ export {
 	thingServer,
 	workspaceServer,
 } from "../../things/thing-server.ts";
-export { makeThing, makeWorkspace, setRowFacts } from "../../things/things-object.ts";
+export { makeThing, makeWorkspace, setRowFacts, thingIdFor } from "../../things/things-object.ts";
 // `/v1`'s, here too: a server facet checks its own trust boundaries with it, as every host does.
 export { checkValue } from "./shared/check-value.ts";
 export * from "./shared/control.ts";
@@ -268,11 +271,6 @@ export type ServerRuntime = {
 	 * report fence, target §9).
 	 */
 	currentWorker(session: SessionId): string | undefined;
-	/**
-	 * Follows whether session `session` has a current worker (`currentWorker`): a reader of a worker's objects holds
-	 * them only while it is `true`, so reading never starts a worker (the sessions plugin's `SessionWorker`).
-	 */
-	followWorker(session: SessionId): FollowAttach<boolean>;
 	/**
 	 * The runner the route starts workers with now: the one runner with the wraps composed over it
 	 * (`WorkerRunnerWraps`; `undefined` while no runner is contributed). A plugin removing a session's worker data or

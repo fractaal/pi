@@ -96,7 +96,8 @@ final class PiWindowModel {
 	@ObservationIgnored private(set) var drag: TitlebarDrag?
 	@ObservationIgnored private(set) var keyboard: PageKeyboard?
 	@ObservationIgnored private weak var window: NSWindow?
-	@ObservationIgnored private var closing: NSObjectProtocol?
+	/// The window's close, followed while it is attached.
+	@ObservationIgnored private var closing: Observers<PiWindowModel>?
 
 	isolated deinit {
 		follower?.cancel()
@@ -197,11 +198,9 @@ final class PiWindowModel {
 		// Its first measurement comes as a change (`measured`).
 		tracker.attach(window)
 		followCover()
-		closing = NotificationCenter.default.addObserver(
-			forName: NSWindow.willCloseNotification, object: window, queue: .main
-		) {
-			[weak self] _ in MainActor.assumeIsolated { self?.detach() }
-		}
+		let closing = Observers(self)
+		closing.observe(.willClose, of: window) { $0.detach() }
+		self.closing = closing
 	}
 
 	private func detach() {
@@ -216,7 +215,7 @@ final class PiWindowModel {
 		keyboard = nil
 		dialogs.window = nil
 		tracker.detach()
-		if let closing { NotificationCenter.default.removeObserver(closing) }
+		closing?.removeAll()
 		closing = nil
 		window = nil
 	}
@@ -509,9 +508,8 @@ final class PiWindowModel {
 				// With no run going on (the window gone, its model still held) a load waits for the next run (Astra,
 				// review round 53); a sign-in's starts over then anyway.
 				if pending == nil { deferredLoad = effect } else { start(effect) }
-			// None before the window was measured (the route loads only then; a hello owed meanwhile is sent then).
-			// One the silent bridge does not say cannot fail: it leaves no retry asking (Astra, review round 42).
-			case .hello: apply(bridge.outbox.sendHello().map { .said(hello: $0) } ?? .delivered)
+			// `said`, or `delivered` for one the app did not say: it leaves no retry asking.
+			case .hello: if let next = bridge.outbox.execute(effect) { apply(next) }
 			case .giveAgain: drag?.giveAgain()
 			case .wait:
 				waits += 1
@@ -582,7 +580,7 @@ final class PiWindowModel {
 		let trusted = state.trustedOrigin
 		// Set only when it changes: each setting drops the bridge's messages on their way (a sign-in anew).
 		if bridge.origin != trusted { bridge.origin = trusted }
-		bridge.outbox.isSpeaking = state.speaksBridge
+		bridge.outbox.speak(as: state)
 		if dialogs.origin != trusted { dialogs.origin = trusted }
 		navigation.allowed = state.navigations
 	}
