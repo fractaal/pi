@@ -756,10 +756,12 @@ See: target [§8 "A workspace kind"](target-api.md#a-workspace-kind).
 ### I want an app
 
 An app draws the whole main area for a path and a focus, its own way. It draws wherever a place on the address's path
-opens with it (Opens with, holding below) or the address names it (`?app=`, for that page only: the switcher's pick);
+opens with it (Opens with, holding below) or the address names it (`?app=`: the switcher's pick, lasting until a move
+reaches a workspace whose own Opens with names another registered app);
 a workspace kind whose workspaces should open in it answers `opensWith` from its `making`. It gets how the address names
-it (`choice`: a link it builds to another place names `appOfMove(choice, rows, apps)`, the place's own app, else this
-one), the path rows
+it (`choice`: its links, `useAppLinks()` once per list over the rows it holds, and its moves stay in it, but for a
+workspace whose own Opens with names another app; a target known by id alone opens at the click, `useOpenAppLink()`),
+the path rows
 from Pi (inert ancestors named), the focus, and its own piece after `-`, decides what the focus shows, and says so where
 it can't show a place (`AppCannotShow`). The hub app's piece is `~settings` or nothing ([a settings screen per
 level](#i-want-a-settings-screen-per-level-in-my-app)).
@@ -814,7 +816,7 @@ export function HubAppView({ root, path, focus, route }: AppProps<HubMode>) {
   if (root === null) return focus === null ? <Text>{t("noHub")}</Text> : <AppCannotShow app={HubApp} target={focus} />;
   return (
     <Stack direction="row" gap="medium">
-      <Teams root={root} />
+      <Teams root={root} path={path} />
       <Main root={root} path={path} focus={focus} route={route} />
     </Stack>
   );
@@ -852,6 +854,9 @@ function Focused({ target, route }: { readonly target: Target; readonly route: V
   other apps).
 - Which app draws; `openTarget` inside it: [`apps.md`](apps.md), [`page.md`](page.md).
 - A guest of one team gets the app, the hub an inert path row; the rail opens present rows.
+- The rail's teams are app links (`useAppLinks()` once, each team's path the hub's path and its id, from the level the
+  app holds): they read nothing while they render, and they stay in the hub app (a team's own Opens with isn't in the
+  level's rows: `opensWith: null`). A target known by id alone opens at the click with `useOpenAppLink()` instead.
 
 Test it from the switcher: [`testing.md`](testing.md) "UI tests" ("An app from the switcher"),
 `plugins/chrome/test/workspace-switcher.test.ts`.
@@ -1699,6 +1704,7 @@ export function TeamBoard({ workspace }: WorkspaceViewProps<undefined>) {
 - A row's `fixed`, `available` and `from` say what to offer: no Remove on a fixed thing, where it comes from with
   `<FromLabel from={row.from} />` (`null`: set here).
 - `kind` takes a kind or an interface token; the hook sends its name.
+- The answer is one object per change of the list (page.md, "Identity"): the sort above runs once per list.
 
 See: target [§14](target-api.md#14-lists-finding-things).
 
@@ -2587,6 +2593,46 @@ body is the query container.
 See: target [§18](target-api.md#18-reusing-built-ins); [`testing.md`](testing.md) "UI tests" (`PHONE`,
 `DESKTOP`).
 
+### I want my screen's title and buttons in the window's title bar
+
+The window's top row is the chrome's title bar ([`page.md`](page.md) "Phone and desktop"). Your screen names itself
+with `TitleBarTitle` and puts its buttons there with `TitleBarItem`; both show while the screen is mounted. The hub app
+at the hub itself:
+
+```tsx
+// rc-team/hub-app.tsx
+import { Button, Text } from "@earendil-works/elanor-react";
+import { TitleBarItem, TitleBarTitle } from "@earendil-works/p4/v1/web/chrome";
+
+	if (focus === null) {
+		const name = path.at(-1)?.name ?? "";
+		return (
+			<>
+				<TitleBarTitle title={name} />
+				<TitleBarItem slot="trailing">
+					<Button hierarchy="tertiary" data-team-gear onClick={() => route.go("settings")}>
+						{t("settings")}
+					</Button>
+				</TitleBarItem>
+				<Text>{t("pickOne", name)}</Text>
+			</>
+		);
+	}
+```
+
+- `slot`: `"trailing"` at the bar's end, `"leading"` before the title (your app's own controls, a phone's ☰). Which
+  items you give at which width is yours (`useNarrowViewport()`): the coding app's switcher leads on a desktop and sits
+  in its drawer on a phone (`plugins/coding/app-frame.tsx`).
+- Order your buttons inside one item; items of one slot show in mount order. One `TitleBarTitle` per screen.
+- In a hosted view (a pane's view) both render nothing: only the page's top view fills the bar.
+- The chrome adds its own items (π and the switcher, the statuses, the account) unless your app places them itself
+  (`frame: "own"`, [`apps.md`](apps.md) "The chrome around an app").
+
+Test your screen's items where they show: `[data-title-bar] <your hook>`. Where the bar sits in an app's window is the
+chrome's to test (`plugins/chrome/test/frame.test.ts`).
+
+See: target [§18](target-api.md#18-reusing-built-ins), [§21 "The chrome"](target-api.md#the-chrome).
+
 ### I want a sheet that Back closes
 
 `useSheet()` owns one history entry for the stack of sheets, and `SheetFrame` draws a sheet as a modal from 48rem and
@@ -2886,6 +2932,89 @@ describe("counting", () => {
 
 See: [`testing.md`](testing.md).
 
+### I want to test my page components fast
+
+Page stand-ins (`/v1/testing/page`) render your page code, unchanged, in jsdom on a real page host against a server
+you seed: milliseconds a case. Test files are `*.test.tsx`, run with the register loaded first:
+`node --conditions=source --import @earendil-works/p4/v1/testing/page --test ./test/counter-view.test.tsx` (a plugin
+outside p4 installs `jsdom`, `@testing-library/dom` and `@testing-library/user-event`, p4's optional peers).
+
+```tsx
+// rc-counter/test/counter-view.test.tsx
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, it } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/p4/v1";
+import { ids } from "@earendil-works/p4/v1/testing";
+import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/p4/v1/testing/page";
+import { PageView, usePageView } from "@earendil-works/p4/v1/web";
+import { waitFor } from "@testing-library/dom";
+import { CounterKind, CounterView } from "../contract.ts";
+import counterWeb from "../web.tsx";
+
+const pi = ids.workspace("pi");
+const counter = ids.thing("c1", CounterKind);
+
+/** The page: what its address shows, drawn by the page host (as the chrome's frame draws it). */
+function Page() {
+  return <PageView page={usePageView()} />;
+}
+
+let page: PageStandIns;
+beforeEach(async () => {
+  // The count the stand-in shows: the test sets it, as the counter's server would.
+  const count = standInValue<number>(0);
+  page = await pageStandIns(
+    {
+      tree: {
+        workspace: pi,
+        kind: ids.kind("pi.things.pi"),
+        name: "Root",
+        things: [{ thing: counter, kind: CounterKind.name, name: "Visits", ticks: ["read", "write"] }],
+      },
+      // The counter's server, as the test plays it: the count, and +1 adding one.
+      serve: [
+        standIn(CounterKind, ({ self }) => ({
+          count: () => count.watch(self),
+          increment: async () => {
+            count.set(count.value + 1);
+            return null;
+          },
+        })),
+      ],
+      builtIns: ["things"],
+      facets: [{ name: "rc-counter", facet: counterWeb }],
+      address: `/w/${pi}/t/${counter}?view=${CounterView}`,
+    },
+    context,
+  );
+  page.render(<Page />);
+});
+afterEach(() => page.close(context));
+
+it("counts with Write, shows the count with Read alone, and is gone without a tick", async () => {
+  await page.user.click(await page.screen.findByRole("button", { name: "+1" }));
+  await page.screen.findByText("1");
+  // The grant changes live: Read alone draws the count, no +1.
+  page.behavior.setTicks(counter, ["read"]);
+  await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "+1" }) === null));
+  page.behavior.setTicks(counter, []);
+  await waitFor(() => assert.ok(page.screen.queryByText("1") === null));
+  assert.deepEqual(page.errors, []);
+});
+```
+
+- `tree` is Pi and the places below with the person's ticks, facts, marks and things; `behavior` changes them live
+  (`setTicks(thing, ["read"])`: a grant change, re-admitted as on a real server; `setFacts`, `setMark`, `addChild`,
+  `setRows`, …).
+- Your kind's object is a `standIn`: you play its server, with `standInValue` and `standInRows` (a list's rows) you set.
+- `builtIns` loads built-in plugins' real page facets (`things` draws `PageView`, sheets and rows; `layout` the panes);
+  `components` stands in for other plugins' tokens.
+- Assert `page.log.moves` (each history step with its address), `page.log.calls`, `page.rendered("MyRow")` (renders by
+  key) and `page.errors` empty.
+- Keep a browser test (`openPage`) for the look at both widths, light and dark, and for layout and the real history.
+
+See: [`testing.md`](testing.md) "The page, stand-ins".
+
 ### I want to test an agent tool
 
 A kind's tools act as the session's agents through a real worker: test them with `testHarness` (below), a script per
@@ -3041,7 +3170,7 @@ afterEach(async () => {
 
 - Load `TEST_MODEL_PROVIDER` among `plugins` for `testModelProvider`; each request takes the script's next answer (the
   last repeats): a text (also one starting `call `), or a tool call made by `callAnswer(tool, args)` (`callAnswer(
-  "codemode", { code })`: a script).
+  "codemode", { code })`: a script), or a round of calls made by `callsAnswer([{ tool, args }, ...])`.
 - A server per case, in `beforeEach` ([`testing.md`](testing.md) "The rules").
 - `person(t, { name, in: [workspace], role? }, context)` gives the person `role` (Editor by default) in each workspace
   of `in`, as the owner would by hand; without `in` they have no role anywhere until someone gives them one
