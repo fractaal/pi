@@ -3,8 +3,6 @@ import type { AnyModel } from "./types.ts";
 export interface ModelsStoreEntry {
 	/** Persisted models of every type. */
 	models: readonly AnyModel[];
-	/** Provider-owned catalog source/format identity. Never used as a request destination. */
-	source?: string;
 	/** Unix timestamp from the remote catalog's Last-Modified header. */
 	lastModified?: number;
 	/** Unix timestamp of the last completed remote check. */
@@ -14,6 +12,11 @@ export interface ModelsStoreEntry {
 	 * (quotes included) and echoed back as If-None-Match.
 	 */
 	etag?: string;
+	/**
+	 * Provider-owned catalog identity (such as the gateway origin or catalog format). Stored verbatim for comparison,
+	 * never used as a request destination.
+	 */
+	source?: string;
 }
 
 export interface ModelsStoreOperationOptions {

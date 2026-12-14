@@ -6,8 +6,9 @@
 //   Enter or leaving it saves, Escape cancels), "<kind> · in <place>" or "<kind> · from <place>", and the kind's status
 //   line where it gives one (`thingPage`'s `Status`).
 // - From above: the lines over the part: "From Pi · read only here" with Override here for a shown one of an `override`
-//   kind, and its Hide switch for a Hide holder, any kind ("From Pi · Hide here"; a hidden one turns it back); then
-//   "Edit where it lives ›", opening its Settings face at its place (in the same app), where the reader may see it there.
+//   kind the reader's `makes` offers here, and its Hide switch for a Hide holder, any kind ("From Pi · Hide here"; a
+//   hidden one turns it back); then "Edit where it lives ›", opening its Settings face at its place (in the same app),
+//   where the reader may see it there.
 // - A fixed thing living here: the one 🔒 line saying why it can't be removed or moved, right under the head.
 // - The kind's Settings part (`ThingPart`), read only for a thing from above.
 // - Share (`ShareRows`), where the kind's face shows it: its parties, then Add people and Invite link for a Share
@@ -21,15 +22,14 @@
 // The face shows at once, whole: hidden while its parts load (the kind's part and status line, each drawn by its own
 // plugin once its hold answers, and Share's list), at most `DRAW_WAIT_MS`, so it never arrives in stages.
 
-import { Button, Switch, Text } from "@earendil-works/elanor-react";
+import { Button, ButtonLink, Switch, Text } from "@earendil-works/elanor-react";
 import {
 	type Context,
 	type ManagedRow,
+	mayMake,
 	type PathRow,
 	type ThingId,
-	ThingKindsView,
 	type WorkspaceId,
-	withTicks,
 } from "@earendil-works/p4/v1";
 import {
 	ActionRow,
@@ -47,8 +47,8 @@ import {
 	ThingPages,
 	ThingPart,
 	useAction,
-	useHeld,
 	useKindIcon,
+	useLinks,
 	useLocate,
 	useMessages,
 	useMessageText,
@@ -56,13 +56,15 @@ import {
 	usePeople,
 	useRegistry,
 	useThingFaces,
-	useViewHost,
 	useWatch,
 	useWorkspace,
 	WorkspacePages,
 } from "@earendil-works/p4/v1/web";
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { PANE_OPENS } from "@earendil-works/p4/v1/web/layout";
+import { type RefObject, useContext, useLayoutEffect, useRef, useState } from "react";
+import { SettingsNavigation } from "./contract.web.ts";
 import { ErrorLine } from "./error-line.tsx";
+import { useKindsData } from "./kinds-data.ts";
 import { OpensWithRow, useOpensWithChoices, viewOpensWith } from "./opens-with-choice.tsx";
 import { page } from "./page-messages.ts";
 import { SETTINGS, SettingsUp } from "./settings-up.tsx";
@@ -70,6 +72,7 @@ import { ShareRows } from "./share-rows.tsx";
 import { useShareTicks } from "./share-ticks.ts";
 import styles from "./thing-settings.module.css";
 import { Name } from "./thing-title.tsx";
+import { INFO } from "./workspace-info.ts";
 
 /** Thing `thing` as seen from `workspace`, its Manage rows those `manage` names (see the file's head). */
 export function ThingSettings({
@@ -99,6 +102,7 @@ function Face({
 	readonly titled: "host" | undefined;
 	readonly manage: readonly SettingsManage[];
 }) {
+	const navigation = useContext(SettingsNavigation);
 	const located = useLocate({ workspace, thing });
 	const share = useShareTicks(workspace, thing);
 	const people = usePeople(workspace, { thing });
@@ -121,20 +125,22 @@ function Face({
 			ref={root}
 		>
 			{/* Awaited as a part is: the face shows whole, the way up included (it reads the place's info). */}
-			<div className={styles.part} data-things-awaits="">
-				<SettingsUp to={workspace} />
-			</div>
+			{navigation === "parent" ? (
+				<div className={styles.part} data-things-awaits="">
+					<SettingsUp to={workspace} />
+				</div>
+			) : null}
 			{titled === "host" ? (
 				row.letIn ? (
-					<Status awaits={page?.Status !== undefined} row={row} workspace={workspace} />
+					<Status awaits={page?.status !== undefined} row={row} workspace={workspace} />
 				) : null
 			) : (
-				<Head awaits={page?.Status !== undefined} path={path} row={row} workspace={workspace} />
+				<Head awaits={page?.status !== undefined} path={path} row={row} workspace={workspace} />
 			)}
 			{here && row.fixed ? <FixedLine workspace={workspace} /> : null}
 			{here ? null : <FromLine path={path} row={row} workspace={workspace} />}
 			{row.letIn ? (
-				<div className={styles.part} data-things-awaits={page?.Settings === undefined ? undefined : ""}>
+				<div className={styles.part} data-things-awaits={page?.settings === undefined ? undefined : ""}>
 					<ThingPart part="Settings" readOnly={!here} thing={thing} workspace={workspace} />
 				</div>
 			) : null}
@@ -244,10 +250,10 @@ function Status({
 
 /**
  * The lines over a thing from above's part: an override kind's shown one "From Pi · read only here" with Override here
- * (the add sheet on its make form, starting from this one); then, for a Hide holder, its Hide switch: "From Pi · Hide
- * here" ("Hide here" under the override line), any kind (an override kind's hides the kind from above here, a hidden
- * one turns it back); a reader without Hide and no override line "From Pi · read only here"; then "Edit where it lives
- * ›".
+ * where `makes` offers the kind (the add sheet on its make form, starting from this one); then, for a Hide holder, its
+ * Hide switch: "From Pi · Hide here" ("Hide here" under the override line), any kind (an override kind's hides the kind
+ * from above here, a hidden one turns it back); a reader without Hide and no override line "From Pi · read only here";
+ * then "Edit where it lives ›".
  */
 function FromLine({
 	workspace,
@@ -260,16 +266,18 @@ function FromLine({
 }) {
 	const { t } = useMessages(page);
 	const names = useNames();
-	const held = useWorkspace(workspace);
-	const hide = withTicks(held.kind === "ready" ? held.ref : undefined, "hide");
-	const kinds = useWatch(useHeld(ThingKindsView, {})?.kinds);
-	const host = useViewHost();
+	const held = useWorkspace(workspace, NO_READ);
+	const hide = held.kind === "ready" ? held.held.can.hide : undefined;
+	const makes = useWatch(held.kind === "ready" ? held.held.can.present?.makes : undefined);
+	const kinds = useKindsData(["kinds"])?.kinds;
+	const links = useLinks();
 	const action = useAction();
 	const [overriding, setOverriding] = useState(false);
 	const kind = kinds?.[row.kind];
 	if (kind === undefined || row.from === null) return null;
 	const place = placeName(path, row.from, names);
-	const overrideLine = kind.override && !row.hidden;
+	// Override here only where `makes` offers the kind (none in a session for session defaults, `appliesBelow`).
+	const overrideLine = kind.override && !row.hidden && makes !== undefined && mayMake(makes, { name: row.kind });
 	const home = <EditWhereItLives from={row.from} thing={row.thing} />;
 	if (!overrideLine && hide === undefined)
 		return (
@@ -323,8 +331,7 @@ function FromLine({
 				<AddThing
 					onAdded={(added) => {
 						setOverriding(false);
-						if (added.kind === "thing")
-							host.openTarget({ kind: "thing", workspace, thing: added.thing }, SETTINGS);
+						if (added.kind === "thing") links.open({ kind: "thing", workspace, thing: added.thing }, SETTINGS);
 					}}
 					onClose={() => setOverriding(false)}
 					start={{ kind: row.kind, overrides: row.thing }}
@@ -336,24 +343,24 @@ function FromLine({
 }
 
 /**
- * "Edit where it lives ›": opens thing `thing`'s Settings face at `from`, the place it lives (through the view host: in
- * the app drawing the page, one history step), shown where the reader may see it there.
+ * "Edit where it lives ›": a link to thing `thing`'s Settings face at `from`, the place it lives (the page's one link
+ * listener: a history step to its arrival address), shown where the reader may see it there.
  */
 function EditWhereItLives({ from, thing }: { readonly from: WorkspaceId; readonly thing: ThingId }) {
 	const { t } = useMessages(page);
-	const host = useViewHost();
+	const links = useLinks();
 	const home = useLocate({ workspace: from, thing });
 	if (home.kind !== "ready") return null;
 	return (
-		<Button
+		<ButtonLink
 			className={styles.whereItLives}
 			data-things-where-it-lives=""
 			density="compact"
 			hierarchy="tertiary"
-			onClick={() => host.openTarget({ kind: "thing", workspace: from, thing }, SETTINGS)}
+			href={links.href({ kind: "thing", workspace: from, thing }, SETTINGS)}
 		>
 			{t("editWhereItLives")}
-		</Button>
+		</ButtonLink>
 	);
 }
 
@@ -375,11 +382,11 @@ function Manage({
 }) {
 	const { t } = useMessages(page);
 	const names = useNames();
-	const held = useWorkspace(workspace);
-	const ref = held.kind === "ready" ? held.ref : undefined;
-	const move = withTicks(ref, "move");
-	const rename = withTicks(ref, "rename");
-	const action = useAction();
+	const held = useWorkspace(workspace, NO_READ);
+	const ready = held.kind === "ready" ? held.held : undefined;
+	const move = ready?.can.move;
+	const rename = ready?.can.rename;
+	const action = useAction(ready);
 	const [open, setOpen] = useState<"move" | "delete" | undefined>(undefined);
 	const target = { kind: "thing", workspace, thing: row.thing } as const;
 	const opensWith = viewOpensWith(row.view);
@@ -415,7 +422,7 @@ function Manage({
 				) : null}
 				{moves ? (
 					<ActionRow
-						data={{ "data-things-move-open": "" }}
+						data={{ ...PANE_OPENS, "data-things-move-open": "" }}
 						label={t("moveOpen")}
 						onChoose={() => setOpen("move")}
 						plain
@@ -424,7 +431,7 @@ function Manage({
 				{deletes ? (
 					<ActionRow
 						danger
-						data={{ "data-things-delete": "" }}
+						data={{ ...PANE_OPENS, "data-things-delete": "" }}
 						label={t("delete")}
 						onChoose={() => setOpen("delete")}
 					/>
@@ -462,8 +469,8 @@ function FixedLine({ workspace }: { readonly workspace: WorkspaceId }) {
 	const { t } = useMessages(page);
 	const text = useMessageText();
 	const pages = useRegistry(WorkspacePages);
-	const held = useWorkspace(workspace);
-	const info = useWatch(held.kind === "ready" ? held.ref.info : undefined);
+	const held = useWorkspace(workspace, INFO);
+	const info = held.kind === "ready" ? held.held.data.info : undefined;
 	if (info === undefined || pages === undefined) return null;
 	const line = pages.get(info.kind)?.value.fixedLine;
 	return (
@@ -486,7 +493,7 @@ function Confirm({
 	readonly onClose: () => void;
 }) {
 	const { t } = useMessages(page);
-	const host = useViewHost();
+	const links = useLinks();
 	return (
 		<ConfirmSheet
 			act={t("delete")}
@@ -494,10 +501,13 @@ function Confirm({
 			onClose={onClose}
 			onConfirm={async (ctx) => {
 				await onConfirm(ctx);
-				host.openTarget({ kind: "workspace", workspace }, SETTINGS);
+				links.open({ kind: "workspace", workspace }, SETTINGS);
 			}}
 			text={t("deleteNote")}
 			title={t("deleteTitle", name)}
 		/>
 	);
 }
+
+/** A hold reading no member. */
+const NO_READ = [] as const;

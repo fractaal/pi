@@ -71,7 +71,7 @@
 	margin-inline: var(--rail-start) var(--rail-end);
 }
 
-/* The list's place, between the head and the foot. Collapsed, the list is hidden but kept with its rendering state
+/* The list's place, above the foot. Collapsed, the list is hidden but kept with its rendering state
  * (where its scroller was scrolled, which `display: none` and hiding the scroller itself both lose); out of the tab
  * order and the accessibility tree, adding nothing to the rail's width. */
 .railContent {
@@ -85,11 +85,7 @@
 	content-visibility: hidden;
 }
 
-.sidebar[data-collapsed] :is(.railHead, .railFoot) {
-	flex-direction: column;
-}
-
-/* Keep the collapse target as large as the icon buttons beside it (π, ⚙), independent of the glyph inside. */
+/* Keep the collapse target as large as the icon buttons beside it in the title bar, independent of the glyph inside. */
 .collapse {
 	inline-size: var(--semantic-dimension-size-small);
 	block-size: var(--semantic-dimension-size-small);
@@ -130,6 +126,11 @@
 	padding-inline: var(--rail-start) var(--rail-end);
 }
 
+/* The compact rail's foot: the person over Pi's ⚙. */
+.sidebar[data-collapsed] .railFoot {
+	flex-direction: column;
+}
+
 .main {
 	flex: 1;
 	display: flex;
@@ -167,13 +168,13 @@
 	overflow: auto;
 }
 
-/* A header's gear and toggles, shown pressed while what they open shows. */
+/* Global settings and a session's active side toggles. */
 .gear[aria-pressed="true"] {
 	background: var(--semantic-color-background-fill-selected);
 	color: var(--semantic-color-icon-on-selected-fill);
 }
 
-/* A screen's items in the window's title bar (main-header.tsx): its buttons, the gear, on a phone the statuses. */
+/* A screen's items in the window's title bar (main-header.tsx): its buttons, on a phone the statuses. */
 .barItems {
 	display: flex;
 	flex: none;
@@ -181,7 +182,17 @@
 	gap: var(--semantic-dimension-space-gap-small);
 }
 
-/* A screen's title in the title bar: the name gives way, cut short; "· Settings" keeps its place after it, muted. */
+/* On a phone the bar's buttons are touch targets, as the chrome's own (48 px, Elanor's x-large size): ☰, settings,
+ * the side toggles. */
+@media (width < 48rem) {
+	.barItems .gear,
+	.railOpen {
+		inline-size: var(--semantic-dimension-size-x-large);
+		block-size: var(--semantic-dimension-size-x-large);
+	}
+}
+
+/* The name gives way first, including the editable title at the end of the Settings path. */
 .titleName {
 	flex: 0 1 auto;
 	min-inline-size: 0;
@@ -190,11 +201,82 @@
 	white-space: nowrap;
 }
 
-.titleFace {
+.trail,
+.parents,
+.fullPath,
+.crumb {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+/* Fill the available title slot regardless of which ancestors have folded. */
+.trail {
+	inline-size: 100vw;
+	min-inline-size: 0;
+}
+
+.parents {
+	position: relative;
 	flex: none;
-	white-space: pre;
+	overflow: hidden;
+}
+
+.fullPath {
+	inline-size: max-content;
+}
+
+.fullPath[data-folded] {
+	position: absolute;
+	visibility: hidden;
+}
+
+.crumb {
 	color: var(--semantic-color-text-secondary);
 	font-weight: normal;
+	text-decoration: none;
+}
+
+.crumb:hover,
+.crumb:focus-visible {
+	color: var(--semantic-color-text-primary);
+	text-decoration: underline;
+}
+
+.trail > svg,
+.parents > svg,
+.fullPath > svg,
+.crumb > svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+	color: var(--semantic-color-icon-secondary);
+}
+
+@media (width < 48rem) {
+	/* The overflow button already separates Settings from the path. Keep its full touch target. */
+	.trail:has(.overflow) > svg {
+		display: none;
+	}
+
+	:where(.trail:has(.overflow)) > :first-child {
+		font: var(--semantic-typography-ui-label);
+	}
+
+	.trail:has(.overflow),
+	.parents {
+		gap: 0;
+	}
+
+	:where(.trail:has(.overflow)) .titleMark {
+		margin-inline-end: var(--semantic-dimension-space-gap-x-small);
+	}
+
+	.overflow,
+	.crumb {
+		min-inline-size: var(--semantic-dimension-size-x-large);
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
 }
 
 /* The status mark's slot: the rail's icon column, so the name never moves as the mark changes. */
@@ -261,14 +343,26 @@
 	}
 }
 
+/* The drawer reaches the window's top; in an app its content starts below the top inset and the titlebar area, so the
+ * window's own buttons never cover the switcher (as the chrome's sheets: things/sheet-frame.module.css). */
 .drawer {
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-small);
 	padding-block: var(--semantic-dimension-space-padding-medium);
+	padding-block-start: max(
+		var(--semantic-dimension-space-padding-medium),
+		var(--safe-area-inset-top, 0px),
+		calc(var(--titlebar-area-y, 0px) + var(--titlebar-area-height, 0px))
+	);
 	inline-size: min(20rem, 85vw);
 	block-size: 100dvh;
 	border-radius: 0;
+}
+
+/* Closed, the drawer stays mounted (`keepMounted`) and Base UI marks it `hidden`: the flex above would draw it anyway. */
+.drawer[hidden] {
+	display: none;
 }
 
 /* The drawer's head (app-frame.tsx): the chrome's app switcher, a row's height. */

@@ -13,14 +13,14 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "the chip: a failing plugin comes first",
 		file: `${C}/chip-state.ts`,
-		find: 'if (failingPlugins(failures).size > 0) return { kind: "failed" };',
+		find: "if (failingPlugins(failures).size > 0) return FAILED;",
 		replace: "",
 		tests: [`${C}/test/chip-state.test.ts`],
 	},
 	{
 		rule: "the chip: changed base files need a restart",
 		file: `${C}/chip-state.ts`,
-		find: 'if (marks.base.length > 0) return { kind: "restart" };',
+		find: "if (marks.base.length > 0) return RESTART;",
 		replace: "",
 		tests: [`${C}/test/chip-state.test.ts`],
 	},
@@ -34,7 +34,7 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1550 the app tiles leave the drawing app out",
 		file: `${C}/app-tiles.tsx`,
-		find: ".filter((entry) => entry.app.app !== drawing)",
+		find: ".filter((entry) => entry.app.id !== drawing)",
 		replace: "",
 		tests: [`${C}/test/app-tiles.test.ts`],
 	},
@@ -55,8 +55,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "a person who isn't an owner never holds pi.control.plugins",
 		file: `${C}/plugins-chip.tsx`,
-		find: "useHeld(ControlPlugins, owner ? {} : undefined)",
-		replace: "useHeld(ControlPlugins, me === undefined ? undefined : {})",
+		find: "useHeld(ControlPlugins, owner ? {} : undefined, read)",
+		replace: "useHeld(ControlPlugins, me === undefined ? undefined : {}, read)",
 		tests: [`${C}/test/plugins-chip.test.ts`],
 	},
 	{
@@ -575,8 +575,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "the switcher says Home only at home",
 		file: `${C}/switcher.ts`,
-		find: "default:\n\t\t\treturn apps;",
-		replace: "default:\n\t\t\treturn home;",
+		find: 'return page.kind === "nothing" ? words.home : words.apps;',
+		replace: "return words.home;",
 		tests: [`${C}/test/workspace-switcher.test.ts`],
 	},
 	{
@@ -656,15 +656,15 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1550 the switcher lists every app in plugin order",
 		file: `${C}/switcher.ts`,
-		find: "\t\tentries.push({ app, path: target",
-		replace: "\t\tentries.unshift({ app, path: target",
+		find: "\t\tentries.push({ app, href: hrefOf(app.id) });",
+		replace: "\t\tentries.unshift({ app, href: hrefOf(app.id) });",
 		tests: [`${C}/test/workspace-switcher.test.ts`],
 	},
 	{
 		rule: "ERNDL-1550 the switcher's pick keeps the path, whatever the place opens with",
 		file: `${C}/switcher.ts`,
-		find: "targetPath(ids, target, choice)",
-		replace: 'targetPath(ids, target, { kind: "none" })',
+		find: 'links.href(target, { kind: "app", app })',
+		replace: "links.href(target)",
 		tests: [`${C}/test/workspace-switcher.test.ts`],
 		fails: "location.pathname + location.search ===",
 	},
@@ -692,15 +692,15 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1550 the trigger names the app drawing the page by its title",
 		file: `${C}/switcher.ts`,
-		find: 'case "app":\n\t\t\treturn text(page.app.title);',
-		replace: 'case "app":\n\t\t\treturn page.path.find(({ present }) => present)?.name ?? text(page.app.title);',
+		find: "? words.apps : text(page.app.title);",
+		replace: "? words.apps : (page.path.find(({ present }) => present)?.name ?? text(page.app.title));",
 		tests: [`${C}/test/workspace-switcher.test.ts`],
 		fails: '=== "App"',
 	},
 	{
 		rule: "ERNDL-1409 the desktop switcher's entries are links to their destinations",
 		file: "plugins/chrome/app-switcher.tsx",
-		find: "href={href(entry.path)}",
+		find: "href={entry.href}",
 		replace: "href={undefined}",
 		tests: [`${C}/test/workspace-switcher.test.ts`],
 	},
@@ -723,7 +723,7 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1409 the places sheet's app entries link to their destinations",
 		file: `${C}/page-sheets.tsx`,
-		find: "href={entry.path}",
+		find: "href={entry.href}",
 		replace: 'href="#"',
 		tests: [`${C}/test/page-sheets.test.ts`],
 	},
@@ -737,14 +737,14 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1409 the address: a person or a group has no Settings face",
 		file: "src/api/v1/web/route.ts",
-		find: '\tif (settings && (target.kind === "person" || target.kind === "group")) return UNKNOWN;\n',
+		find: '\tif (settings && (target.kind === "person" || target.kind === "group")) return undefined;\n',
 		replace: "",
 		tests: ["test/route.test.ts"],
 	},
 	{
 		rule: "ERNDL-1409 the address: only a choice is a Settings face's stray query",
 		file: "src/api/v1/web/route.ts",
-		find: "stray: settings && named",
+		find: "stray: settings && (asked.app !== null || asked.view !== null)",
 		replace: "stray: settings",
 		tests: ["test/route.test.ts"],
 	},
@@ -1565,10 +1565,19 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "the title bar: an item in a hosted view renders nothing",
 		file: `${C}/title-bar-items.tsx`,
-		find: "return hosted || target === null ? null : createPortal(children, target);",
-		replace: "return target === null ? null : createPortal(children, target);",
+		find: "return hosted || target === null\n\t\t? null",
+		replace: "return target === null\n\t\t? null",
 		tests: [`${C}/test/title-bar-items.test.ts`],
 		fails: "no item or title of a hosted view in the bar",
+	},
+	{
+		rule: "the title bar: an item's changing content keeps its place among the slot's items",
+		file: `${C}/title-bar-items.tsx`,
+		find: '<div className={styles.item} data-title-bar-item="">\n\t\t\t\t\t{children}\n\t\t\t\t</div>,',
+		// The children straight in the slot, beside a wrapper of their own (non-empty: the slot still shows).
+		replace: "<>\n\t\t\t\t\t<div className={styles.item}> </div>\n\t\t\t\t\t{children}\n\t\t\t\t</>,",
+		tests: [`${C}/test/title-bar-items.test.ts`],
+		fails: "the first item's new content before the second item",
 	},
 	{
 		rule: "the title bar: the latest title mounted shows, alone",

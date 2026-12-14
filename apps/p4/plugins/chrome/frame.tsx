@@ -60,8 +60,8 @@ export function Frame() {
 	useLayoutEffect(() => document.documentElement.classList.add(styles.document), []);
 	return (
 		<SlotProvider target={slot}>
-			{holds.map(({ key, plugin, Hold }) => (
-				<HoldBoundary Hold={Hold} key={key} plugin={plugin} />
+			{holds.map(({ key, plugin, component }) => (
+				<HoldBoundary Hold={component} key={key} plugin={plugin} />
 			))}
 			<TitleBarProvider>
 				<Chrome onSlot={setSlot} />
@@ -85,14 +85,21 @@ function Chrome({ onSlot }: { readonly onSlot: (element: HTMLElement | null) => 
 	// first address loads, nothing is known of what draws it: no chrome yet either, so an app keeping a reader in never
 	// shows it for a moment (a later address keeps the page drawn before it, chrome and all, until it is decided).
 	const [said, setSaid] = useState<boolean | undefined>(undefined);
-	const bare = page.kind === "loading" || (page.kind === "app" && page.app.frame === "app" && said !== true);
+	// Whether a page was decided yet: only the first address's load draws no chrome. A later one keeps it, also once
+	// nothing is left to draw meanwhile (the app drawn before was removed), so what the bar holds (an open account
+	// sheet) stays.
+	const [decided, setDecided] = useState(false);
+	if (!decided && page.kind !== "loading") setDecided(true);
+	const bare =
+		(page.kind === "loading" && !decided) || (page.kind === "app" && page.app.frame === "app" && said !== true);
 	const whole = (page.kind === "target" && page.area === "page") || bare;
 	useEntryScroll(main, next.kind === "loading" ? "loading" : whole ? "page" : "main");
 	// Whether the page's view failed (`ViewBoundary`): an app that places the chrome's items itself placed them in that
 	// view, so the chrome puts its own into the bar while the failure shows.
 	const [failed, setFailed] = useState(false);
 	const own = !whole && !failed && page.kind === "app" && page.app.frame === "own";
-	// What an app's own bar gets: one object while the chip's state is the same, so its menu renders only for a change.
+	// What an app placing the chrome's items gets: one object while the chip's state is the same, so its menu renders
+	// only for a change.
 	const ownBar = useMemo(() => ({ chip }), [chip]);
 	// The chrome's own items, but for an app that places them itself.
 	const items = own
@@ -156,7 +163,7 @@ function Shown({ page, current }: { readonly page: PageShown; readonly current: 
 function shownView(page: PageShown): string | undefined {
 	switch (page.kind) {
 		case "app":
-			return `app:${page.app.app}`;
+			return `app:${page.app.id}`;
 		case "target":
 			return page.face.kind === "view" ? page.face.view : undefined;
 		case "me":
