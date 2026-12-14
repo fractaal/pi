@@ -1,12 +1,14 @@
 // The File pane, a side entry of a session view (`SessionParts`, `FilePane`): one file of a machine as the person
 // reaches it from the session (`Files { workspace: session, machine }`), at the spot its piece names, shown by its
-// viewers in a card whose media starts whole (`file-view.tsx`). The Files pane and `FileLink` open it (no toggle does);
-// opened again it shows the next file where it is. A refused hold shows the refusal, a path that names a folder (a
-// link, or an answer's folder written without its slash) says so and offers it in the Files pane, and no spot says no file is open.
+// viewers in a card whose media starts whole (`file-view.tsx`). The Files pane and a file's chip open it (no toggle
+// does); opened again it shows the next file where it is. A refused hold shows the refusal, a path that names a folder
+// (a link, or an answer's folder written without its slash) says so and offers it in the Files pane, and no spot says
+// no file is open.
 
 import { Button, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/p4/v1";
 import { useMessages } from "@earendil-works/p4/v1/web";
+import { PANE_OPENS } from "@earendil-works/p4/v1/web/layout";
 import { type SidePartProps, useSessionSide } from "@earendil-works/p4/v1/web/transcript";
 import { HeldPart, Spot } from "./answer.tsx";
 import { FilesPane } from "./contract.web.ts";
@@ -33,11 +35,11 @@ export function FilePaneView({ session, route }: SidePartProps<FilesSpot | undef
 /** File `spot` of session `session`. */
 function SessionFile({ session, spot }: { readonly session: SessionId; readonly spot: FilesSpot }) {
 	const { t } = useMessages(messages);
-	const held = useMachineFiles(session, spot.machine);
+	const hold = useMachineFiles(session, spot.machine);
 	const side = useSessionSide();
 	return (
 		<section className={styles.pane} data-files-pane-file={spot.path}>
-			<HeldPart held={held}>
+			<HeldPart hold={hold}>
 				{(files) => (
 					<Spot files={files} path={spot.path}>
 						{(entry) =>
@@ -46,6 +48,7 @@ function SessionFile({ session, spot }: { readonly session: SessionId; readonly 
 									<Text className={styles.faded}>{t("isFolder")}</Text>
 									{side === undefined ? null : (
 										<Button
+											{...PANE_OPENS}
 											data-files-show-folder=""
 											hierarchy="secondary"
 											onClick={() => side.open(FilesPane, spot)}

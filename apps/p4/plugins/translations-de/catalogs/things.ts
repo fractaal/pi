@@ -11,6 +11,7 @@ export const catalog = {
 		noView: "Hier gibt es noch keine Ansicht dafür.",
 		selectionUnknown: "Diese Liste ist nicht verfügbar.",
 		selectionOwners: "Nur Eigentümer dürfen diese Liste sehen.",
+		targetNamesTooMany: "Zu viele Namen auf einmal angefragt.",
 		catchingUp: "Dies wurde gerade aktualisiert. Versuche es gleich noch einmal.",
 		notReachable: "Dies ist von hier aus nicht erreichbar.",
 		tickPresent: "Anwesend",
@@ -32,6 +33,8 @@ export const catalog = {
 		ownerRow:
 			"Die Rolle des Eigentümers in Pi ergibt sich aus seinem Eigentümerstatus: Sie kann hier nicht geändert werden.",
 		leafHoldsNoWorkspaces: "Dies kann keine Arbeitsbereiche enthalten.",
+		appliesOnlyBelow:
+			"Dies gilt nur für Arbeitsbereiche, die darunter erstellt werden, und dieser Ort enthält keine.",
 		mayNotMake: "Du darfst dies hier nicht erstellen.",
 		makePeopleOnly: "Nur Personen erstellen dies: Bitte eine Person darum.",
 		makeAgentsNoUse: "Agenten können diesen Typ nicht verwenden und erstellen ihn daher nicht.",

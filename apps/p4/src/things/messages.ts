@@ -18,6 +18,8 @@ export const messages = thingsPlugin.messages({
 		// A screen names a Selection no plugin registers now (its plugin uninstalled, or not yet loaded).
 		selectionUnknown: "This list isn't available.",
 		selectionOwners: "Only an owner may see this list.",
+		// A `TargetNames` chunk past its bound: the page's hook never sends one.
+		targetNamesTooMany: "Too many names asked at once.",
 		catchingUp: "This was just updated. Try again in a moment.",
 		// A thing an agent's tool can't open by id: gone, of another kind, or no role where it is (one text for all).
 		notReachable: "This can't be reached from here.",
@@ -39,6 +41,7 @@ export const messages = thingsPlugin.messages({
 		staysPrivate: "This stays Private while its agents have a role outside it.",
 		ownerRow: "The owner's role in Pi comes with being an owner: it can't be changed here.",
 		leafHoldsNoWorkspaces: "This holds no workspaces.",
+		appliesOnlyBelow: "This only applies to workspaces made below it, and this place holds none.",
 		mayNotMake: "You may not make this here.",
 		makePeopleOnly: "Only people make this: ask a person.",
 		makeAgentsNoUse: "Agents can't use this kind, so they don't make it.",

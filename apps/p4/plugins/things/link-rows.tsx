@@ -21,10 +21,11 @@ import {
 	RowNote,
 	RowSheet,
 	useInviteLinks,
+	useLinks,
 	useMessages,
-	useViewHost,
 	ValueRow,
 } from "@earendil-works/p4/v1/web";
+import { PANE_OPENS } from "@earendil-works/p4/v1/web/layout";
 import { useEffect, useMemo, useState } from "react";
 import styles from "./link-rows.module.css";
 import { page, RUNG_WORD } from "./page-messages.ts";
@@ -115,7 +116,7 @@ export function LinkRowView({ link, onOpen }: { readonly link: LinkRow; readonly
 	const line = useLinkLine();
 	return (
 		<ValueRow
-			data={{ "data-things-link": link.invite }}
+			data={{ ...PANE_OPENS, "data-things-link": link.invite }}
 			Icon={LinkIcon}
 			label={
 				<span className={styles.lines}>
@@ -147,7 +148,7 @@ export function LinkSheet({
 }) {
 	const { t } = useMessages(page);
 	const setter = useSetterText();
-	const host = useViewHost();
+	const links = useLinks();
 	const name = useLinkName();
 	const [revoking, setRevoking] = useState(false);
 	// The row's last value: the sheet closes itself once the link is gone, drawing it meanwhile.
@@ -196,9 +197,7 @@ export function LinkSheet({
 										data={{ "data-things-link-person": person }}
 										key={person}
 										name={named}
-										onChoose={
-											opens ? () => host.openTarget({ kind: "person", workspace, person }) : undefined
-										}
+										onChoose={opens ? () => links.open({ kind: "person", workspace, person }) : undefined}
 										person={person}
 									/>
 								))}

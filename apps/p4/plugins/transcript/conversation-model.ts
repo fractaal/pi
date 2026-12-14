@@ -1,10 +1,11 @@
 // What the page holds of one conversation, shared by every part that shows it (the transcript and the composer hold
-// the same feed through `useHeld`): Durable's `ConversationTranscript`, into which every view value is merged (entries
-// never change once committed, so it only grows, and a merge that adds nothing keeps the previous items), its earlier
-// pages and gaps loaded through the feed's `entries`, the conversation's spend ledger (Durable's `pi.usage`, changed
-// only by the commits that record a response), and the live slices (`LiveStore`). Components subscribe to the items (a
-// commit, a page) and the ledger, or to one live slice; nothing they hear of re-renders the others. One model per held
-// feed, kept by the facet's `ConversationModels` while the feed lives; it follows the view while something subscribes.
+// the same feed through `useHeld`, each with its snapshot of Read): Durable's `ConversationTranscript`, into which
+// every view value is merged (entries never change once committed, so it only grows, and a merge that adds nothing
+// keeps the previous items), its earlier pages and gaps loaded through the feed's `entries`, the conversation's spend
+// ledger (Durable's `pi.usage`, changed only by the commits that record a response), and the live slices
+// (`LiveStore`). Components subscribe to the items (a commit, a page) and the ledger, or to one live slice; nothing
+// they hear of re-renders the others. One model per held feed, kept by the facet's `ConversationModels` while the feed
+// lives; it follows the view while something subscribes.
 
 import { BACKGROUND_CONTEXT, type Context, reportError, withAbortSignal } from "@earendil-works/p4/v1";
 import type { EntriesPage, EntriesQuery, ImageRef } from "@earendil-works/p4/v1/sessions";
@@ -19,25 +20,33 @@ import type { UsageLedger } from "./conversation-figures.ts";
 import { LiveStore, type Schedule } from "./live-store.ts";
 import type { Gap } from "./rows.ts";
 
-/** The parts of a feed's reference the model uses (granted Read). */
+/** The parts of a feed the model uses (Read's): its view, one object for the reference's life, and two methods. */
 export type FeedRef = {
 	readonly view: { watch(context: Context): Promise<FeedWatch> };
 	entries(query: EntriesQuery, context: Context): Promise<EntriesPage>;
 	image(ref: ImageRef, context: Context): Promise<Uint8Array>;
 };
 
-/** A watch of the feed's view, as the model starts and stops it. */
+/** A watch of the feed's view, as the model starts and stops it (Chord's `WatchHandle`, as far as the model uses it). */
 type FeedWatch = {
 	readonly value: unknown;
-	start(listener: (call: { kind: "value"; value: unknown } | { kind: "failed"; error: unknown }) => void): void;
+	start(
+		listener: (call: { kind: "value"; value: unknown } | { kind: "failed"; error: unknown }) => Promise<void>,
+	): void;
 	stop(): Promise<unknown>;
 };
 
-/** What the model has: nothing yet, a conversation that isn't there, or the conversation. */
-export type ModelState = "waiting" | "missing" | "ready";
+/**
+ * What the model has: nothing yet, a conversation that isn't there, the view's watch failed (until it is followed
+ * again: the next first subscriber), or the conversation.
+ */
+export type ModelState = "waiting" | "missing" | "failed" | "ready";
 
-/** Where loading earlier entries stands: more to load, loading, or the conversation's start reached. */
-export type Earlier = "more" | "loading" | "start";
+/**
+ * Where loading earlier entries stands: more to load, loading, the last load failed (it waits for `retryEarlier`, a
+ * press: the list asks for earlier entries at every scroll frame), or the conversation's start reached.
+ */
+export type Earlier = "more" | "loading" | "failed" | "start";
 
 /** One page of earlier entries or of a gap: as many as `entries` answers at most. */
 const PAGE = 100;
@@ -51,6 +60,8 @@ export class ConversationModel {
 	#ledger: UsageLedger | undefined;
 	#earlier: Earlier = "start";
 	#state: ModelState = "waiting";
+	/** The gaps whose last load failed: each waits for `retryGap`, a press (a drawn gap would load again at once). */
+	readonly #failedGaps = new WeakSet<Gap>();
 	readonly #listeners = new Set<() => void>();
 	#watch: { readonly abort: AbortController; handle: FeedWatch | undefined } | undefined;
 
@@ -80,6 +91,11 @@ export class ConversationModel {
 		return this.#earlier;
 	}
 
+	/** Whether `gap`'s last load failed. */
+	gapFailed(gap: Gap): boolean {
+		return this.#failedGaps.has(gap);
+	}
+
 	/**
 	 * Calls `listener` when the items, the ledger, `state` or `earlier` change; the first subscriber starts following
 	 * the view. One function for the model's life (`useSyncExternalStore` subscribes again whenever its `subscribe`
@@ -94,7 +110,7 @@ export class ConversationModel {
 		};
 	};
 
-	/** Loads the page before the oldest entry held (one load at a time). */
+	/** Loads the page before the oldest entry held (one load at a time; none after a failure until `retryEarlier`). */
 	loadEarlier(): void {
 		if (this.#earlier !== "more") return;
 		this.#earlier = "loading";
@@ -102,20 +118,48 @@ export class ConversationModel {
 		this.#transcript.loadEarlier(BACKGROUND_CONTEXT).then(
 			(view) => this.#take(view.items),
 			(error: unknown) => {
-				this.#earlier = "more";
+				this.#earlier = "failed";
 				this.#notify();
 				reportError("transcript: earlier entries", error, BACKGROUND_CONTEXT);
 			},
 		);
 	}
 
-	/** Loads the next page of `gap`. */
+	/** Loads the earlier page again after its load failed (the reader's Retry). */
+	readonly retryEarlier = (): void => {
+		if (this.#earlier !== "failed") return;
+		this.#earlier = "more";
+		this.loadEarlier();
+	};
+
+	/** Loads the next page of `gap` (none after a failure until `retryGap`). */
 	fillGap(gap: Gap): void {
+		if (this.#failedGaps.has(gap)) return;
 		this.#transcript.fillGap(gap, BACKGROUND_CONTEXT).then(
 			(view) => this.#take(view.items),
-			(error: unknown) => reportError("transcript: a gap's entries", error, BACKGROUND_CONTEXT),
+			(error: unknown) => {
+				this.#failedGaps.add(gap);
+				this.#notify();
+				reportError("transcript: a gap's entries", error, BACKGROUND_CONTEXT);
+			},
 		);
 	}
+
+	/** Loads `gap` again after its load failed (the reader's Retry). */
+	retryGap(gap: Gap): void {
+		if (!this.#failedGaps.has(gap)) return;
+		this.#failedGaps.delete(gap);
+		this.#notify();
+		this.fillGap(gap);
+	}
+
+	/** Follows the view again after its watch failed (the reader's Retry). */
+	readonly retry = (): void => {
+		if (this.#state !== "failed" || this.#listeners.size === 0) return;
+		this.#state = "waiting";
+		this.#notify();
+		this.#follow();
+	};
 
 	#follow(): void {
 		const abort = new AbortController();
@@ -129,12 +173,16 @@ export class ConversationModel {
 				}
 				watch.handle = handle;
 				this.#merge(handle.value);
-				handle.start((call) => {
+				// A failed call is one the watch recovers from: its next value follows.
+				handle.start(async (call) => {
 					if (call.kind === "value") this.#merge(call.value);
 				});
 			},
 			(error: unknown) => {
-				if (!abort.signal.aborted) reportError("transcript: the conversation's view", error, BACKGROUND_CONTEXT);
+				if (abort.signal.aborted) return;
+				this.#state = "failed";
+				this.#notify();
+				reportError("transcript: the conversation's view", error, BACKGROUND_CONTEXT);
 			},
 		);
 	}
@@ -196,9 +244,12 @@ function earlierOf(items: readonly TranscriptItem[], held: "more" | "loading"): 
 	return items[0]?.kind === "earlier" ? held : "start";
 }
 
-/** The models of the feeds the page holds, one per feed (weak: a feed let go of takes its model along). */
+/**
+ * The models of the feeds the page holds, one per feed, by its `view` (the reference's own member, one object for its
+ * life, whatever snapshot of it a holder has; weak: a feed let go of takes its model along).
+ */
 export class ConversationModels {
-	readonly #models = new WeakMap<FeedRef, ConversationModel>();
+	readonly #models = new WeakMap<FeedRef["view"], ConversationModel>();
 	readonly #schedule: Schedule;
 
 	constructor(schedule: Schedule) {
@@ -207,10 +258,10 @@ export class ConversationModels {
 
 	/** `feed`'s model. */
 	of(feed: FeedRef): ConversationModel {
-		let model = this.#models.get(feed);
+		let model = this.#models.get(feed.view);
 		if (model === undefined) {
 			model = new ConversationModel(feed, this.#schedule);
-			this.#models.set(feed, model);
+			this.#models.set(feed.view, model);
 		}
 		return model;
 	}

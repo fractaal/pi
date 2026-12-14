@@ -5,6 +5,7 @@
 
 import { Menu } from "@earendil-works/elanor-react";
 import { AddIcon, KeyboardArrowDownIcon, useMessages, usePopup } from "@earendil-works/p4/v1/web";
+import { PANE_OPENS } from "@earendil-works/p4/v1/web/layout";
 import { type MachineRows, type PlaceWords, useLocationWords } from "./location-words.ts";
 import { messages } from "./messages.ts";
 import styles from "./pane.module.css";
@@ -19,9 +20,9 @@ export function NewButton({ controls }: { readonly controls: PaneControls }) {
 	const popup = usePopup();
 	return (
 		<span className={styles.split}>
-			{controls.where.kind === "nowhere" ? null : (
+			{controls.where.kind === "nowhere" || controls.where.kind === "failed" ? null : (
 				<PaneButton
-					data={{ "data-terminals-new": "" }}
+					data={{ ...PANE_OPENS, "data-terminals-new": "" }}
 					disabled={controls.where.kind === "loading" || controls.pending}
 					label={here === undefined ? t("newTerminal") : t("newTerminalAt", here.text)}
 					onClick={() => controls.open(SESSION)}
